@@ -65,7 +65,6 @@ plotFoundCNVs <- function(found_CNVs, toyLogFoldChange, toyBedFile, outputFolder
         plot_st <- max(1,st - length_of_repr)
         plot_fn <- min(length(toyLogFoldChange), fn + length_of_repr)
         png(filename=paste0(outputFolder, "/", paste0(CNV_name_to_write, ".png")), type = "cairo", width = 1536, height = 640)
-        #bitmap(filename=paste0(outputFolder, "/", paste0(CNV_name_to_write, ".png")) ,width = 1024, height = 640, units = "px" )
         
         
         
@@ -74,11 +73,6 @@ plotFoundCNVs <- function(found_CNVs, toyLogFoldChange, toyBedFile, outputFolder
         
         axis(side = 2, at = sqrt(cn_states/2), labels = cn_states)
         abline(v=c(st - plot_st, st - plot_st + fn - st + 1), col="red")
-        #text(x = (st - 2 * plot_st + fn) / 2, y = (max(toyLogFoldChange[st:fn]) + 0.1), pos=ifelse(found_CNVs[s,4] > 2, 3, 1), 
-        #     labels=c(paste("Genes affected:", paste(unique(bedFile[st:fn, 5]), collapse=", " ))), cex=2,
-        #     family = "mono")
-        #legend(x = (st - 2 * plot_st + fn) / 2, y = (max(toyLogFoldChange[st:fn]) + 0.1), 
-        #       legend=c(paste("Genes affected:", paste(unique(bedFile[st:fn, 5]), collapse=", " ))), cex=2)
         
         
         abline(h=sqrt(cn_states/2),lty=2,col=colours,lwd=3)

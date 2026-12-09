@@ -156,39 +156,9 @@ formilngLogFoldChange <- function(pairs, normalCov, tumorCov, currentBedFile, ge
 }
 
 
-determineSDsOfSomaticSample <- function(x, bedFile="") {
-  if (!bedFile == "")
-    lengtBed = bedFile[,3] - bedFile[,2]
-  sdsS <- rep(0, length(bordersOfChroms) - 1)
-  if (length(bordersOfChroms) == 1) {
-    sdsS[1] = Qn(x)
-  }
-  else {
-    for (i in 2:length(bordersOfChroms)) {
-      valuesBetweenBorders <- x[bordersOfChroms[i-1]:bordersOfChroms[i]]
-      if (!bedFile == "")
-        if (unique(bedFile[bordersOfChroms[i-1]:bordersOfChroms[i],1]) %in% c("chrX","chrY")) next
-      regionLengthsBetweenBorders = lengtBed[bordersOfChroms[i-1]:bordersOfChroms[i]]
-      if (!bedFile == "")
-        valuesBetweenBorders = valuesBetweenBorders[which(regionLengthsBetweenBorders > min(200, median(lengtBed)))]
-      if (length(valuesBetweenBorders) > 1)
-        sdsS[i] = Qn(valuesBetweenBorders)
-    }
-  }
-  return(median(sdsS[which(sdsS > 0)]))
-}
-
-determineSDsOfSomaticSampleWithAllowdChroms <- function(x) {
-  return(Qn(x))
-}
 
 
-determineSDsOfSomaticProbe <- function(x, i) {
-  if (bedFile[i,1] %in% c("chrX", "chrY")) {
-    x = x[which(x > median(x))]
-  }
-  return(Qn(x))
-}
+
 
 
 form_matrix_of_likeliks_one_sample <- function(i, vector_of_values, sds, cn_states) {
@@ -243,49 +213,11 @@ EstimateModeComplex <- function(x) {
 
 
 
-returnSdsForSampleAndProbe <- function(i, j) {
-  sdToReturn = sdsOfSomaticSamples[j]
-  return(sdToReturn * esimtatedVarianceFromSampleNoise[i] * multiplicator)
-}
 
 
 
-qcControl <- function(sam_no, toyMatrixOfLogFold, toyLocalSds, toyMultipliersDueToLog, found_CNVs, percentage) {
-  copyOftoyMatrixOfLogFold <- toyMatrixOfLogFold
-  pointsThatAreCNVs <- c()
-  if (nrow(found_CNVs) > 0) {
-    for (i in 1:nrow(found_CNVs)) {
-      pointsThatAreCNVs <- c(pointsThatAreCNVs, found_CNVs[i,2]:found_CNVs[i,3])
-    }
-    if (length(pointsThatAreCNVs) >= nrow(copyOftoyMatrixOfLogFold) - 10) {
-      return(-1)
-    }
-    copyOftoyMatrixOfLogFold <- copyOftoyMatrixOfLogFold[-pointsThatAreCNVs,,drop=F]
-    toyLocalSds <- toyLocalSds[-pointsThatAreCNVs]
-  }
-  
-  if (nrow(copyOftoyMatrixOfLogFold) > 0) {
-    samLogFold <- copyOftoyMatrixOfLogFold[, sam_no]
-    samLogFold = (samLogFold - median(samLogFold)) / toyLocalSds
-    samLogFoldThreshold = quantile(samLogFold ** 2, percentage)
-    samLogFold = samLogFold[which((samLogFold ** 2) < samLogFoldThreshold)]
-    finalQChisq <- pchisq(sum(samLogFold ** 2), df = length(samLogFold))
-    return(finalQChisq)
-  } else {
-    return(-1)
-  }
-}
 
 
-returnMultiplierDueToLog <- function(cnNorm, cnTum, sdNorm, sdTum, covNT) {
-  cnNorm = 2
-  cnTum = 2
-  resSd = (cnNorm/2)**2 * sdNorm + (cnTum/2)**2 * sdTum - 2 * (cnTum/2) * (cnNorm/2) * covNT
-  if (cnTum < 0.2) {
-    resSd = 2 * resSd
-  }
-  return(resSd)
-}
 
 
 returnListOfCNVsThatDoNotPass = function(found_CNVs, bafDeviationsForComparison, multiplierOfSNVsDueToMapping, bafNormalChr, bafTumorChr, 
@@ -376,7 +308,6 @@ returnListOfCNVsThatDoNotPass = function(found_CNVs, bafDeviationsForComparison,
         }
         wilcox.pval = wilcox.test(deviation, bafDeviationsForComparison)$p.value
         mergedPvals = pchisq((sum(log(pvalsOfVariants))*-2), df=length(pvalsOfVariants)*2, lower.tail=F)
-        #boxplot(deviation, bafDeviationsForComparison, main=paste(startOfCNV, endOfCNV, round(wilcox.pval, digits=4), round(mergedPvals, 4)))
         #if ((pbinom(length(which(pvalsOfVariants < 0.01)),  length(varsInside), pvalueShift, lower.tail = F) > 10 ** -4 | length(which(pvalsOfVariants < 0.01)) / length(varsInside) < 0.05) | 
         #    mergedPvals > 10 ** -4) {
         if (wilcox.pval > 0.0001 | mergedPvals > 0.05) {
@@ -541,7 +472,6 @@ plotChromosomalLevelInstabs <- function(found_CNVs_total, left_borders, right_bo
   
   if (!opt$noPlot) {
     pdf(file=paste0(sample_name, "_chromPlot.pdf"), width=16, height=14)
-    #par(mfrow=c(2,1), mar=c(1.5, 0, 2, 1.5))
     colOfChr = c("black", "whitesmoke")
     par( mar=c(1.5, 2, 2, 1.5))
     
@@ -648,9 +578,6 @@ probeLevelQC <- function(matrixOfLogFoldForCalc, sdsOfProbes, sdsOfSomaticSample
   ratios <- (QNs / (sdsOfProbes * median(sdsOfSomaticSamples)))
   qnRatios = Qn(ratios[which(is.finite(ratios))])
   medianRatio = median(ratios[which(is.finite(ratios))])
-  #plot(ratios, col=rgb(0,0,0,0.1), pch=19)
-  #points(ratios[which(( ratios < medianRatio - 3 * qnRatios) & !bedFile[,1] %in% c("chrY", "chrX"))] ~
-  #         which(( ratios < medianRatio - 3 * qnRatios) & !bedFile[,1] %in% c("chrY", "chrX")), col=rgb(1,0,0,0.5), pch=19)
   sdsOfProbesCorrected = sdsOfProbes
   #sdsOfProbesCorrected[which(ratios > medianRatio + 3 * qnRatios)] = sdsOfProbesCorrected[which(ratios > medianRatio + 3 * qnRatios)] * ratios[which(ratios > medianRatio + 3 * qnRatios)]
   toRemove = which((ratios < medianRatio - 3 * qnRatios) & !bedFile[,1] %in% c("chrY", "chrX"))
@@ -1024,7 +951,6 @@ find_baseline_level <- function(allowedChromsBafSample, matrixOfLogFoldSample, b
   
   print(chrRegion)
   print(array_of_medians)
-  #print(weightOfMedians / sum(weightOfMedians))
   
   anyChangeHappen = T
   numOfIter = 1
@@ -1181,7 +1107,6 @@ plotLikelihoodLandscape <- function(datasetOfPuritiesCopies, addressOfPlot, foun
     abline(v=armOfChromMarker, col="black", lty=2, lwd=0.5)
     abline(h=c(0,max(toDepict)), col="black")
     for (i in 2:length(verticalBorders)) {
-      #axis(1, at=armOfChromMarker[i], labels=orderOfNames[i-1], col="white")
       mtext(at=armOfChromMarker[i], text=orderOfNames[i-1],col="black",side=1, cex=0.8)
     }
     

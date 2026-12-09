@@ -13,10 +13,6 @@ if (opt$mosaicism) {
 
 
 
-#load("/Users/gdemidov/Downloads/prepared.RData")
-#opt$folderWithScript = "/Users/gdemidov/Tuebingen/clinCNV_dev_new/ClinCNV/"
-#opt$out = "/Users/gdemidov/Tuebingen/CLL/tmpResults"
-#locationsShiftedLogFoldChanges <- sweep(matrixOfLogFold, 1, locations)
 
 
 vect_of_t_likeliks <- fast_dt_list(ncol(coverage.normalised) - 1)

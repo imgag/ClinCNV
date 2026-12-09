@@ -78,95 +78,7 @@ determineHeterozygousPositionsOverdispersed <- function(freq, depth, probAB=0.48
   }
 }
 
-roundUpToDegree = function(num, digits) {
-  num = round(num * degree) / degree
-}
 
-whichPTouse = function(purities, cnstates, statesUsed, multiplierOfSNVsDueToMapping, degreeOfRoughness) {
-  multiplierDueToMapping = multiplierOfSNVsDueToMapping / 0.5
-  whichPUsed = list()
-  roundUpToDegree = function(num, digits) {
-    round(num * digits) / digits
-  }
-  probs = c()
-  upperThreshold = 0.99
-  lowerThreshold = 0.01
-  for (j in 1:length(cnstates)) {
-    cn = cnstates[j]
-    stateUsed = statesUsed[j]
-    pur = purities[j]
-    
-    pUsed1 = NULL
-    pUsed2 = NULL
-    pUsed3 = NULL
-    overallNumberOfReads <- (1 - pur) * 2 + pur * (cn)
-    if (cn != 0 & cn != 2 & stateUsed == "CNV") {
-      pUsed1=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, ((1 - pur) + pur * (cn - 1)) / overallNumberOfReads), digits=degreeOfRoughness)
-      pUsed2=roundUpToDegree(multiplierDueToMapping * max(0.01, 1 / overallNumberOfReads), digits=degreeOfRoughness)
-    } else if (cn == 0) {
-      if (pur < 0.8) {
-        pUsed1 = roundUpToDegree(0.5 * multiplierDueToMapping, degreeOfRoughness)
-      } else {
-        pUsed1 = roundUpToDegree(multiplierDueToMapping * lowerThreshold, degreeOfRoughness)
-        pUsed2 = roundUpToDegree(multiplierDueToMapping * upperThreshold, degreeOfRoughness)
-        pUsed3 = roundUpToDegree(0.5 * multiplierDueToMapping, degreeOfRoughness)
-      }
-    } else if (stateUsed %in% c("LOH", "LOHDup")) {
-      if (cn == 2) {
-        pUsed1=roundUpToDegree(multiplierDueToMapping * max(lowerThreshold, 0.5 - pur/2), digits=degreeOfRoughness)
-        pUsed2=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, 0.5 + pur/2), digits=degreeOfRoughness)
-      } else if (cn == 3) {
-        pUsed1=roundUpToDegree(multiplierDueToMapping * max(lowerThreshold, (1 + 2 * pur) / (2 + pur)), digits=degreeOfRoughness)
-        pUsed2=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, (1 - pur) / (2 + pur)), digits=degreeOfRoughness)
-      } else if (cn == 4) {
-        pUsed1=roundUpToDegree(multiplierDueToMapping * max(lowerThreshold, (1 + 3 * pur) / (2 + 2 * pur)), digits=degreeOfRoughness)
-        pUsed2=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, (1 - pur) / (2 + 2 * pur)), digits=degreeOfRoughness)
-      }
-    } else if (stateUsed == "CNVboth" | stateUsed == "normal") {
-      pUsed1 = roundUpToDegree((multiplierDueToMapping * 0.5), digits=degreeOfRoughness)
-    } else if (stateUsed == "CNVcomplex2" | stateUsed == "CNVcomplex3") {
-      if (cn == 5) {
-        pUsed1=roundUpToDegree(multiplierDueToMapping * max(lowerThreshold, (1 + pur) / (2 + 3 * pur)), digits=degreeOfRoughness)
-        pUsed2=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, (1 + 2 * pur) / (2 + 3* pur)), digits=degreeOfRoughness)
-        
-      } else if (cn == 6) {
-        pUsed1=roundUpToDegree(multiplierDueToMapping * max(lowerThreshold, (1 + 1 * pur) / (2 + 4 * pur)), digits=degreeOfRoughness)
-        pUsed2=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, (1 + 3 * pur) / (2 + 4 * pur)), digits=degreeOfRoughness)
-      } else if (cn == 7) {
-        if (stateUsed == "CNVcomplex3") {
-          pUsed1=roundUpToDegree(multiplierDueToMapping * max(lowerThreshold, (1 + 3 * pur) / (2 + 5 * pur)), digits=degreeOfRoughness)
-          pUsed2=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, (1 + 2 * pur) / (2 + 5 * pur)), digits=degreeOfRoughness)
-        } else {
-          pUsed1=roundUpToDegree(multiplierDueToMapping * max(lowerThreshold, (1 + 4 * pur) / (2 + 5 * pur)), digits=degreeOfRoughness)
-          pUsed2=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, (1 + 1 * pur) / (2 + 5 * pur)), digits=degreeOfRoughness)
-        }
-      } else if (cn == 8) {
-        if (stateUsed == "CNVcomplex3") {
-          pUsed1=roundUpToDegree(multiplierDueToMapping * max(lowerThreshold, (1 + 4 * pur) / (2 + 6 * pur)), digits=degreeOfRoughness)
-          pUsed2=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, (1 + 2 * pur) / (2 + 6 * pur)), digits=degreeOfRoughness)
-        } else {
-          pUsed1=roundUpToDegree(multiplierDueToMapping * max(lowerThreshold, (1 + 1 * pur) / (2 + 6 * pur)), digits=degreeOfRoughness)
-          pUsed2=roundUpToDegree(multiplierDueToMapping * min(upperThreshold, (1 + 5 * pur) / (2 + 6 * pur)), digits=degreeOfRoughness)
-        }
-      }
-    } 
-    whichProbUsed = c()
-    if (!is.null(pUsed1)) {
-      probs <- c(probs, pUsed1)
-      whichProbUsed <- c(whichProbUsed, pUsed1)
-    }
-    if (!is.null(pUsed2)) {
-      probs <- c(probs, pUsed2)
-      whichProbUsed <- c(whichProbUsed, pUsed2)
-    }
-    if (!is.null(pUsed3)) {
-      probs <- c(probs, pUsed3)
-      whichProbUsed <- c(whichProbUsed, pUsed3)
-    }
-    whichPUsed[[j]] = whichProbUsed
-  } 
-  return(whichPUsed)
-}
 
 fillInPList = function(value, depth, probs, overdispersionValue) {
   pList = list()
@@ -206,14 +118,6 @@ fillInPList = function(value, depth, probs, overdispersionValue) {
   return(pList)
 }
 
-likelihoodOfSNVBasedOnCN <- function(whichPUsed, pList) {
-  sumOfLikeliks = 0
-  for (pUsed in whichPUsed) {
-    sumOfLikeliks = sumOfLikeliks + pList[[as.character(pUsed)]]
-  }
-  finalLikelihood = log(sumOfLikeliks / length(whichPUsed))
-  return(finalLikelihood)
-}
 
 
 
@@ -243,7 +147,6 @@ extractVariancesFromBAF <- function(bafTable, expectedValue) {
   }
   forEstimation = which(clustering$classification %in% clustersToUse)
   forEstimationFreqs = freqs[forEstimation]
-  #plot(density(forEstimationFreqs, bw="SJ"))
   forEstimationDepths = depths[forEstimation]
   orderOfDepths = order(forEstimationDepths)
   forEstimationFreqs = forEstimationFreqs[orderOfDepths]
@@ -265,7 +168,6 @@ extractVariancesFromBAF <- function(bafTable, expectedValue) {
     }
     overdispersion[which(overdispersion < 1)] = 1
     overdispersion[which(overdispersion >4)] = 4
-    #plot(overdispersion ~ forEstimationDepths)
     return(cbind(overdispersion, forEstimationDepths))
   }
 }

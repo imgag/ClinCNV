@@ -230,9 +230,6 @@ determineAllowedChroms <- function(healthySample, tumorSample, healthySampleName
     }
   }
   
-  #print(evaluated)
-  #print(binomialConfidences)
-  #print(indicesOfAllowedChroms)
   pvalueShift = min(0.05, max(mean(evaluated[evaluated <= 0.05]) + 0.01, 0.011))
   indicesOfAllowedChroms = which(evaluated <= pvalueShift)
   if (is.nan(pvalueShift)) {
@@ -376,7 +373,6 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
   positiveValues <- values[moreThan0]
   positiveValues[which(positiveValues < -minAbs)] = abs(positiveValues[which(positiveValues < -minAbs)] )
   mod <- densityMclust(positiveValues, modelNames=c("E"))
-  #plot(mod, what="density", data=positiveValues, breaks=50,xlim=c(-minAbs,0.5))
   mergedData <- (mergeClustersCloseToEachOther(mod$parameters$mean, mod$parameters$pro))
   if (ncol(mergedData) > 1) {
     mergedData <- mergedData[,order(mergedData[1,])]
@@ -394,7 +390,6 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
       purDup = purDel
     }
   }
-  #readline(prompt="Press [enter] to continue")
   
   lessThan0 = which(logFoldChanges < 0)
   mod <- densityMclust(values[lessThan0], modelNames=c("E"))
@@ -408,7 +403,6 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
   positiveValues <- values[lessThan0]
   positiveValues[which(positiveValues < -minAbs)] = abs(positiveValues[which(positiveValues < -minAbs)] )
   mod <- densityMclust(positiveValues, modelNames=c("E"))
-  #plot(mod, what="density", data=positiveValues, breaks=50,xlim=c(-minAbs,0.5))
   mergedData <- (mergeClustersCloseToEachOther(mod$parameters$mean, mod$parameters$pro))
   if (ncol(mergedData) > 1) {
     mergedData <- mergedData[,order(mergedData[1,])]
@@ -425,7 +419,6 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
   }
   
   
-  #readline(prompt="Press [enter] to continue")
   
   print(paste("Max purity:", max(purDel, purDup)))
   
