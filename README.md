@@ -22,7 +22,7 @@ This software is distributed under the [MIT licence](./LICENSE).
 - [Testing on simulated data](#testing-on-simulated-data)
 - [Citing ClinCNV](#citing-clincnv)
 
-Detailed manuals are in the [`doc`](doc) folder. Read them in this order: [install.md](doc/install.md), [preliminary_steps.md](doc/preliminary_steps.md), and then the one for your analysis: [germline](doc/germline_CNV_analysis.md), [somatic](doc/somatic_CNA_analysis.md) (tumor-normal and tumor-only) or [trios](doc/trios_CNV_analysis.md).
+Detailed manuals are in the [`doc`](doc) folder. Read them in this order: [install.md](doc/install.md), [preliminary_steps.md](doc/preliminary_steps.md) (with [baf_extraction.md](doc/baf_extraction.md) for somatic BAF files), and then the one for your analysis: [germline](doc/germline_CNV_analysis.md), [somatic](doc/somatic_CNA_analysis.md) (tumor-normal and tumor-only) or [trios](doc/trios_CNV_analysis.md).
 
 ## What's new in 2.0.0
 
@@ -64,6 +64,7 @@ The fixes behind these numbers:
 
 **Testing**
 
+- `helper_scripts/baf_extractor.py` reads VCFs of any common caller (GATK, Mutect2, DeepVariant, Strelka2, FreeBayes, VarScan2, bcftools, Platypus), writes the BAF files of a tumor-normal pair at the normal's heterozygous SNVs (tumor counts from a VCF or straight from the BAM), writes tumor-only BAF files at a panel of common SNPs, builds such panels from gnomAD, and writes an IGV track for every BAF file. See [doc/baf_extraction.md](doc/baf_extraction.md).
 - `helper_scripts/simulate_cohorts.py` writes synthetic germline, tumor-normal and tumor-only cohorts with a known truth (coverage, off-target coverage, BAF files), `helper_scripts/compare_simulation.py` compares ClinCNV calls with the truth, and `helper_scripts/benchmark_report.py` writes a report with plots. See [doc/simulation_testing.md](doc/simulation_testing.md).
 - Unused and unreachable code was removed.
 
@@ -250,11 +251,15 @@ BedCoverage -bam $bam -in $bed -min_mapq 3 -out $sampleName.cov
 samtools bedcov $bed -Q 3 $bam > $sampleName.cov
 ```
 
-**BAF files.** From a VCF with [helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py), or with ngs-bits from the normal sample's VCF and each sample's BAM (do this for both tumor and normal):
+**BAF files.** With [helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py), from the VCF of any common caller (it finds the allele counts itself: `AD`, `RO`/`AO`, Strelka2 tier counts, `DP4`, `AF` x `DP`, ...) and optionally the BAM. It writes the BAF files of both samples of a pair and an IGV track for each; see [doc/baf_extraction.md](doc/baf_extraction.md).
 
 ```
-VariantAnnotateFrequency -in $normalSample.vcf -bam $sample.bam -out $sample.annotated.tsv -depth
-grep "^[^#]" $sample.annotated.tsv | awk -F'\t' '(length($4) == 1) && (length($5) == 1) {print $1 "\t" $2 "\t" $3 "\t" $1 "_" $2 "\t" $(NF-1) "\t" $NF}' > $sample.tsv
+# tumor-normal: BAF of both at the normal's heterozygous SNVs
+python3 helper_scripts/baf_extractor.py pair --normal-vcf $normal.vcf.gz --tumor-bam $tumor.bam \
+    --normal-out bafs/$normal.tsv --tumor-out bafs/$tumor.tsv
+# tumor-only: BAF at a panel of common SNPs (build it once per build and target set)
+python3 helper_scripts/baf_extractor.py build-panel --vcf af-only-gnomad.hg38.vcf.gz --bed $bed --min-af 0.01 --out common_snps.tsv.gz
+python3 helper_scripts/baf_extractor.py tumor-only --panel common_snps.tsv.gz --tumor-bam $tumor.bam --out bafs/$tumor.tsv
 ```
 
 ## Full list of parameters
