@@ -119,6 +119,62 @@ fillInPList = function(value, depth, probs, overdispersionValue) {
 }
 
 
+# fillInPList for many SNVs at once: row i, column j holds the value that
+# fillInPList(values[i], depths[i], probs, overdispersionValues[i]) gives for probs[j].
+# As there, likelihoods are taken from the expected BAF closest to the observed one
+# outwards, and once one drops below 1e-14 all values further out in that direction
+# are set to 1e-15. Same arithmetic as likelihoodOfSNV, element by element.
+fillInPListMatrix = function(values, depths, probs, overdispersionValues) {
+  nSNV = length(values)
+  nP = length(probs)
+  pMatrix = matrix(probs, nrow=nSNV, ncol=nP, byrow=T)
+  valuesMatrix = matrix(values, nrow=nSNV, ncol=nP)
+  depthsMatrix = matrix(depths, nrow=nSNV, ncol=nP)
+  likeliks = matrix(0, nrow=nSNV, ncol=nP)
+  withoutOverdispersion = is.na(overdispersionValues)
+  if (any(withoutOverdispersion)) {
+    rowsNA = which(withoutOverdispersion)
+    likeliks[rowsNA,] = dbinom(valuesMatrix[rowsNA,,drop=F], size=depthsMatrix[rowsNA,,drop=F], prob=pMatrix[rowsNA,,drop=F])
+  }
+  if (any(!withoutOverdispersion)) {
+    rowsOD = which(!withoutOverdispersion)
+    p = pMatrix[rowsOD,,drop=F]
+    b = depthsMatrix[rowsOD,,drop=F]
+    varBinom = p * (1-p) * b * overdispersionValues[rowsOD]
+    dist = (valuesMatrix[rowsOD,,drop=F] - p * b) / sqrt(varBinom)
+    likeliks[rowsOD,] = return_likelik(dist)
+  }
+  likeliks[is.na(likeliks) | likeliks < 10**-15] = 10**-15
+  
+  mimimumLikelik = 10**-15
+  thresholdForComparison = 10**-14
+  # which.min of abs(probs - value / depth) for every SNV (first minimum on ties)
+  ratios = values / depths
+  startingCoords = rep(1L, nSNV)
+  minDistance = abs(probs[1] - ratios)
+  for (j in seq_len(nP)[-1]) {
+    distance = abs(probs[j] - ratios)
+    closer = which(distance < minDistance)
+    startingCoords[closer] = j
+    minDistance[closer] = distance[closer]
+  }
+  belowThreshold = likeliks < thresholdForComparison
+  stopped = rep(F, nSNV)
+  for (j in seq_len(nP)) {
+    active = j > startingCoords
+    likeliks[active & stopped, j] = mimimumLikelik
+    stopped = stopped | (active & belowThreshold[,j])
+  }
+  stopped = rep(F, nSNV)
+  for (j in rev(seq_len(nP))) {
+    active = j <= startingCoords
+    likeliks[active & stopped, j] = mimimumLikelik
+    stopped = stopped | (active & belowThreshold[,j])
+  }
+  likeliks
+}
+
+
 
 
 

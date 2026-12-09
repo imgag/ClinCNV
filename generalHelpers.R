@@ -258,34 +258,36 @@ gc_and_sample_size_normalise <- function(info, coverages, averageCoverage=T, all
       gc_norm_factor
     }
   } else {
+    # The allowed regions of a sample do not depend on the GC value: find them once per sample
+    # (they used to be recomputed for every GC value)
+    allowedRegionsOfSamples = lapply(1:ncol(coverages), function(j) {
+      tumorName = colnames(coverages)[j]
+      position <- which(substring(names(allowedChroms), 1, nchar(tumorName)) == tumorName)
+      allowedChromosomesAutosomesOnly = c()
+      if (length(position) == 1) {
+        if (!is.null(allowedChroms[[position]]))
+        for (allowedArm in allowedChroms[[position]]) {
+          splittedValue <- strsplit(allowedArm, "-")
+          chrom = splittedValue[[1]][1]
+          if (!chrom %in% c("chrX", "chrY", "X", "Y")) {
+            startOfArm = as.numeric(splittedValue[[1]][2])
+            endOfArm = as.numeric(splittedValue[[1]][3])
+            allowedChromosomesAutosomesOnly = union(allowedChromosomesAutosomesOnly, which(info[,1] == chrom &
+                                                                                             info[,2] >= startOfArm &
+                                                                                             info[,3] <= endOfArm))
+          }
+        }
+      } 
+      if (length(allowedChromosomesAutosomesOnly) < 0.1 * nrow(info))
+        allowedChromosomesAutosomesOnly = which(!info[,1] %in% c("chrX", "chrY"))
+      allowedChromosomesAutosomesOnly
+    })
     gc_normalisation_factors = foreach (i = 1:length(uniques_gcs), .combine="rbind", .export=c("EstimateModeSimple", "lehmanHodges")) %dopar% {
-      
-      
-      gc()
       curr_gc = uniques_gcs[i]
       vector_of_gc <- which(gcs == curr_gc)
       gc_norm_factor = rep(1, ncol(coverages))
       for (j in 1:ncol(coverages)) {
-        tumorName = colnames(coverages)[j]
-        position <- which(substring(names(allowedChroms), 1, nchar(tumorName)) == tumorName)
-        allowedChromosomesAutosomesOnly = c()
-        if (length(position) == 1) {
-          if (!is.null(allowedChroms[[position]]))
-          for (allowedArm in allowedChroms[[position]]) {
-            splittedValue <- strsplit(allowedArm, "-")
-            chrom = splittedValue[[1]][1]
-            if (!chrom %in% c("chrX", "chrY", "X", "Y")) {
-              startOfArm = as.numeric(splittedValue[[1]][2])
-              endOfArm = as.numeric(splittedValue[[1]][3])
-              allowedChromosomesAutosomesOnly = union(allowedChromosomesAutosomesOnly, which(info[,1] == chrom &
-                                                                                               info[,2] >= startOfArm &
-                                                                                               info[,3] <= endOfArm))
-            }
-          }
-        } 
-        if (length(allowedChromosomesAutosomesOnly) < 0.1 * nrow(info))
-          allowedChromosomesAutosomesOnly = which(!info[,1] %in% c("chrX", "chrY"))
-        
+        allowedChromosomesAutosomesOnly = allowedRegionsOfSamples[[j]]
         vector_of_gcs_in_allowed_chroms = intersect(vector_of_gc, allowedChromosomesAutosomesOnly)
         borderOfDistnace = 0.00
         while (length(vector_of_gcs_in_allowed_chroms) < 20) {
@@ -359,38 +361,83 @@ getBordersOfChromosomes <- function(bedFile) {
 
 
 
+# median(matr[,j]) > threshold for every column j, without sorting every column:
+# the median exceeds the threshold iff more than half of the values do. Only for an even number of
+# rows with exactly half of the values above the threshold (or NAs) the median itself is needed.
+columnMediansAboveThreshold <- function(matr, threshold) {
+  numberOfRows = nrow(matr)
+  numberAbove = colSums(matr > threshold)
+  result = numberAbove > numberOfRows / 2
+  undecided = which(is.na(numberAbove) | (numberOfRows %% 2 == 0 & numberAbove == numberOfRows / 2))
+  for (column in undecided) {
+    result[column] = median(matr[,column]) > threshold
+  }
+  return(result)
+}
+
+# For every SNV (rows of bafTable: chrom, start, end, ...) the index of the first row of bedFile on the
+# same chromosome with start - margin <= SNV start and end + margin >= SNV end; 0 if there is none.
+findClosestBedRegions <- function(bafTable, bedFile, margin) {
+  result = rep(0, nrow(bafTable))
+  bedChroms = as.character(bedFile[,1])
+  bedStarts = as.numeric(bedFile[,2]) - margin
+  bedEnds = as.numeric(bedFile[,3]) + margin
+  snvChroms = as.character(bafTable[,1])
+  snvStarts = as.numeric(bafTable[,2])
+  snvEnds = as.numeric(bafTable[,3])
+  for (chrom in unique(snvChroms)) {
+    snvRows = which(snvChroms == chrom)
+    bedRows = which(bedChroms == chrom)
+    if (length(bedRows) == 0) next
+    startsChr = bedStarts[bedRows]
+    endsChr = bedEnds[bedRows]
+    if (is.unsorted(startsChr) | anyNA(startsChr) | anyNA(endsChr) | anyNA(snvStarts[snvRows]) | anyNA(snvEnds[snvRows])) {
+      # bed file not sorted: check the regions one SNV at a time
+      for (i in snvRows) {
+        found = which(startsChr <= snvStarts[i] & endsChr >= snvEnds[i])
+        if (length(found) > 0) result[i] = bedRows[found[1]]
+      }
+      next
+    }
+    # Starts are sorted, so the regions starting early enough are the first lastCandidate ones.
+    # The first region whose end reaches the SNV end is where the running maximum of ends first reaches it.
+    lastCandidate = findInterval(snvStarts[snvRows], startsChr)
+    firstReaching = findInterval(snvEnds[snvRows], cummax(endsChr), left.open=TRUE) + 1
+    found = which(firstReaching <= lastCandidate)
+    result[snvRows[found]] = bedRows[firstReaching[found]]
+  }
+  return(result)
+}
+
 find_final_state <- function(start, end, initial_state, matrix_of_likeliks_local, blocked_states, penalties) {
   super_small_likelik = -10^20
-  sweeped_matrix <- sweep(matrix_of_likeliks_local[min(start + 1, end):(max(end - 1, start)),,drop=F], 1, matrix_of_likeliks_local[min(start + 1, end):(max(end - 1, start)),initial_state])
-  res_within <- apply(sweeped_matrix, 2, sum)
-  res_within_median <- apply(sweeped_matrix, 2, median)
+  # colSums gives exactly apply(, 2, sum), and M - v exactly sweep(M, 1, v)
+  centralRows = min(start + 1, end):(max(end - 1, start))
+  sweeped_matrix <- matrix_of_likeliks_local[centralRows,,drop=F] - matrix_of_likeliks_local[centralRows,initial_state]
+  res_within_read_depth_only <- colSums(sweeped_matrix)
+  res_within <- res_within_read_depth_only
+  res_within_median_above <- columnMediansAboveThreshold(sweeped_matrix, 10**-4)
   if (length(penalties) == ncol(sweeped_matrix)) {
     res_within = res_within + penalties
   }
   res_within[blocked_states] = max(res_within) + 1
-  res_within[which(res_within_median > 10**-4)] = max(res_within) + 1
+  res_within[which(res_within_median_above)] = max(res_within) + 1
   cn_state_by_central_points <- which.min(res_within)
   
   only_central=F
-  sweeped_matrix <- sweep(matrix_of_likeliks_local[(start):(end),,drop=F], 1, matrix_of_likeliks_local[(start):(end),initial_state])
-  res <- apply(sweeped_matrix, 2, sum)
-  res_median <- apply(sweeped_matrix, 2, median)
-  res[which(res_median > 10**-4)] = max(res) + 1
+  sweeped_matrix <- matrix_of_likeliks_local[(start):(end),,drop=F] - matrix_of_likeliks_local[(start):(end),initial_state]
+  res_read_depth_only <- colSums(sweeped_matrix)
+  res <- res_read_depth_only
+  res[which(columnMediansAboveThreshold(sweeped_matrix, 10**-4))] = max(res) + 1
   likelihood_score_including_all_tiles <- min(res[cn_state_by_central_points], res_within[cn_state_by_central_points])
   if (likelihood_score_including_all_tiles == res_within[cn_state_by_central_points]) {
     only_central=T
   }
   
   if (!only_central) {
-    sweeped_matrix <- sweep(matrix_of_likeliks_local[(start):(end),,drop=F], 1, matrix_of_likeliks_local[(start):(end),initial_state])
-    res <- apply(sweeped_matrix, 2, sum)
-    likelihood_score_all_tiles_read_depth_only <- res[cn_state_by_central_points]
-    #for_output <- apply((matrix_of_likeliks_local[(start + 1):(end - 1),,drop=F] / -2) * log10(exp(0)), 2, sum)
+    likelihood_score_all_tiles_read_depth_only <- res_read_depth_only[cn_state_by_central_points]
   } else {
-    sweeped_matrix <- sweep(matrix_of_likeliks_local[min(start + 1, end):(max(end - 1, start)),,drop=F], 1, matrix_of_likeliks_local[min(start + 1, end):(max(end - 1, start)),initial_state])
-    res <- apply(sweeped_matrix, 2, sum)
-    likelihood_score_all_tiles_read_depth_only <- res[cn_state_by_central_points]
-    #for_output <- apply((matrix_of_likeliks_local[(start + 1):(end - 1),,drop=F] / -2) * log10(exp(0)), 2, sum)
+    likelihood_score_all_tiles_read_depth_only <- res_within_read_depth_only[cn_state_by_central_points]
   }
 
   
@@ -412,7 +459,7 @@ intersectionOfTwoIntervals = function(start1, end1, start2, end2) {
 find_one_CNV <- function(j, k, main_state, threshold, matrix_of_likeliks_local, min_CNV_len, blocked_states) {
   # sweeping the likelihoods
   subset_matrix <- -1 * matrix_of_likeliks_local[j:k,,drop=F]
-  matrix_of_BFs <- sweep(subset_matrix, 1, subset_matrix[,main_state], FUN="-")
+  matrix_of_BFs <- subset_matrix - subset_matrix[,main_state]
   coords_of_CNVs <- c(0,0,0,0)
   best_bf <- 0
   value <- threshold
@@ -433,7 +480,7 @@ find_one_CNV <- function(j, k, main_state, threshold, matrix_of_likeliks_local, 
     if (end == start & min_CNV_len > 3)
       matrix_of_likeliks_local[start,] = 0
     subset_matrix <- -1 * matrix_of_likeliks_local[j:k,,drop=F]
-    matrix_of_BFs <- sweep(subset_matrix, 1, subset_matrix[,main_state], FUN="-")
+    matrix_of_BFs <- subset_matrix - subset_matrix[,main_state]
     statesToRecalculate = c()
     for (i in 1:nrow(detectedCNVs)) {
       if (intersectionOfTwoIntervals(detectedCNVs[i,2], detectedCNVs[i,3], start, end) >= 0) {
@@ -494,10 +541,7 @@ find_all_CNVs <- function(minimum_length_of_CNV, threshold, price_per_tile, init
       factor = found_CNV[1] / (threshold - 1)
       matrix_of_likeliks_local[found_CNV[2]:found_CNV[3],] = as.matrix(matrix_of_likeliks_local[found_CNV[2]:found_CNV[3],] / factor)
 
-      matrix_for_calculations <- sweep(matrix_of_likeliks_local[start:end,,drop=F], 1, matrix_of_likeliks_local[start:end, initial_state, drop=F], FUN="-")
-      if (!is.null(nrow(matrix_for_calculations))) {
-        matrix_for_calculations <- apply(matrix_for_calculations, 2, sum)
-      } 
+      matrix_for_calculations <- colSums(matrix_of_likeliks_local[start:end,,drop=F] - matrix_of_likeliks_local[start:end, initial_state])
       determined_state <- which.min(matrix_for_calculations)
       BF <- -1 * min(matrix_for_calculations)
       current_region_to_look_for_CNVs <- c(BF, start, end, determined_state)
@@ -512,20 +556,14 @@ find_all_CNVs <- function(minimum_length_of_CNV, threshold, price_per_tile, init
         vector_of_regions <- rbind(vector_of_regions, found_CNV)
       }
       if (start_of_CNV - start >= minimum_length_of_CNV) { # if left part is big enough to add! CAUTION!!!
-        matrix_for_calculations <- sweep(matrix_of_likeliks_local[start:max(start, start_of_CNV - 1),,drop=F], 1, matrix_of_likeliks_local[start:max(start, start_of_CNV - 1), current_region_to_look_for_CNVs[4],drop=F], FUN="-")
-        if (!is.null(nrow(matrix_for_calculations))) {
-          matrix_for_calculations <- apply(matrix_for_calculations, 2, sum)
-        } 
+        matrix_for_calculations <- colSums(matrix_of_likeliks_local[start:max(start, start_of_CNV - 1),,drop=F] - matrix_of_likeliks_local[start:max(start, start_of_CNV - 1), current_region_to_look_for_CNVs[4]])
         determined_state <- which.min(matrix_for_calculations)
         BF <- -1 * min(matrix_for_calculations)
         left_part <- c(BF, start, start_of_CNV - 1, determined_state)
         vector_of_regions <- rbind(vector_of_regions, left_part)
       }
       if (end - end_of_CNV >= minimum_length_of_CNV) { # if right part is big enough to add! CAUTION!!!
-        matrix_for_calculations <- sweep(matrix_of_likeliks_local[min(end, end_of_CNV + 1):end,,drop=F], 1, matrix_of_likeliks_local[min(end, end_of_CNV + 1):end, current_region_to_look_for_CNVs[4],drop=F], FUN="-")
-        if (!is.null(nrow(matrix_for_calculations))) {
-          matrix_for_calculations <- apply(matrix_for_calculations, 2, sum)
-        } 
+        matrix_for_calculations <- colSums(matrix_of_likeliks_local[min(end, end_of_CNV + 1):end,,drop=F] - matrix_of_likeliks_local[min(end, end_of_CNV + 1):end, current_region_to_look_for_CNVs[4]])
         determined_state <- which.min(matrix_for_calculations)
         BF <- -1 * min(matrix_for_calculations)
         right_part <- c(BF, end_of_CNV + 1, end, determined_state)
@@ -870,7 +908,12 @@ addParalogousRegions <- function(left_borders, right_borders, ends_of_chroms) {
 # otherwise (e.g. no build tools installed) fall back to the pure R version below.
 if (Rcpp_global) {
   Rcpp_global = tryCatch({
-  cppFunction('NumericVector maxSubArraySum(NumericVector x) {
+  # one compilation for all C++ helpers (each cppFunction call compiles separately)
+  sourceCpp(code='#include <Rcpp.h>
+using namespace Rcpp;
+
+// [[Rcpp::export]]
+NumericVector maxSubArraySum(NumericVector x) {
               double bestSoFar = 0;
               double bestNow = 0;
               int bestStartIndexSoFar = -1;
@@ -906,10 +949,33 @@ if (Rcpp_global) {
               out[2] = bestStopIndexSoFar + 1;
               }
               return out;
+}
+
+// Somatic likelihood matrix (see form_matrix_of_likeliks_one_sample in somatic/helpersSomatic.R):
+// out(i, l) = -2 * log(table[round(abs((values[i] - states[l]) / sds[i] * 1000)) + 1] / sds[i] + addedConstant),
+// index capped at length(table) - 1, NA where the index is NaN. Same operations as the R code.
+// [[Rcpp::export]]
+NumericMatrix likelihoodMatrixFromTable(NumericVector values, NumericVector sds, NumericVector states, NumericVector table, double addedConstant) {
+  R_xlen_t n = values.size();
+  R_xlen_t numberOfStates = states.size();
+  double lastIndex = table.size() - 1;
+  NumericMatrix out(n, numberOfStates);
+  for (R_xlen_t l = 0; l < numberOfStates; ++l) {
+    for (R_xlen_t i = 0; i < n; ++i) {
+      double index = std::nearbyint(std::fabs((values[i] - states[l]) / sds[i] * 1000)) + 1;
+      if (ISNAN(index)) {
+        out(i, l) = NA_REAL;
+        continue;
+      }
+      if (index > lastIndex) index = lastIndex;
+      out(i, l) = -2 * std::log(table[(R_xlen_t) index - 1] / sds[i] + addedConstant);
+    }
+  }
+  return out;
 }', env = environment())
     TRUE
   }, error = function(e) {
-    print(paste("Rcpp is installed but compiling maxSubArraySum failed, using the slower R version:", conditionMessage(e)))
+    print(paste("Rcpp is installed but compiling the C++ helpers failed, using the slower R version:", conditionMessage(e)))
     FALSE
   })
 }
