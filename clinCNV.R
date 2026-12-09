@@ -143,7 +143,7 @@ option_list = list(
   make_option("--superRecall", type="double", default=10000, 
               help="Super recall mode - after calling normal CNVs it tries to find CNVs with any length that are better than pre-specified threshold"),  
   
-  make_option("--clonalityForChecking", type="double", default=0.4, 
+  make_option("--clonalityForChecking", type="double", default=0.3, 
               help="Starting from which clonality BAF-based QC-control has to be applied (no allelic balanced variants with smaller purity will be detected!)"),  
   
   make_option("--shiftToTry", type="integer", default=1, 
@@ -390,7 +390,7 @@ if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
     }
   })
   whichBedOffIsNA <- which(is.na(bedFileOfftarget[,4]) | (!bedFileOfftarget[,1] %in% presentedChromsOff[numberOfElemsInEachChromosomeOff]))
-  bedFileOfftarget = bedFileOfftarget[-whichBedOffIsNA,]
+  if (length(whichBedOffIsNA) > 0) bedFileOfftarget = bedFileOfftarget[-whichBedOffIsNA,]
   
   normalOff <- ReadFileFast(opt$normalOfftarget, header=T)
   colnames(normalOff) = cutX(colnames(normalOff))
@@ -398,7 +398,7 @@ if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
     normalOff[,1] <- paste0("chr", normalOff[,1])
   
   normalOff <- normalOff[order(normalOff[,1], as.numeric(normalOff[,2])),]
-  normalOff <- normalOff[-whichBedOffIsNA,]
+  if (length(whichBedOffIsNA) > 0) normalOff <- normalOff[-whichBedOffIsNA,]
   if (!checkBedAndCoverageValidity(bedFileOfftarget, normalOff)) {
     quit(status = 1)
   }
@@ -420,7 +420,7 @@ if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
       tumorOff[,1] <- paste0("chr", tumorOff[,1])
     tumorOff <- tumorOff[order(tumorOff[,1], as.numeric(tumorOff[,2])),]
     # remain only samples that are in Tumor cohort 
-    tumorOff <- tumorOff[-whichBedOffIsNA,]
+    if (length(whichBedOffIsNA) > 0) tumorOff <- tumorOff[-whichBedOffIsNA,]
     if (!checkBedAndCoverageValidity(bedFileOfftarget, tumorOff)) {
       quit(status = 1)
     }
@@ -446,7 +446,7 @@ if (length(rowsToRemove) > 0) {
     tumor <- tumor[-rowsToRemove,]
 }
 if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
-  rowsToRemove <- cleanDatasetFromLowCoveredFiles(normalOff, bedFile)
+  rowsToRemove <- cleanDatasetFromLowCoveredFiles(normalOff, bedFileOfftarget)
   if (length(rowsToRemove) > 0) {
     normalOff = normalOff[-rowsToRemove,]
     if (frameworkOff == "offtarget")
@@ -623,9 +623,9 @@ outputQCFailed = F
 
 if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
   if (frameworkOff == "offtarget") {
-    regionsToFilerOutOff = findRegionsToFilerOutDueSystematicallyLowCoverage(normal, tumor)
+    regionsToFilerOutOff = findRegionsToFilerOutDueSystematicallyLowCoverage(normalOff, tumorOff)
   } else {
-    regionsToFilerOutOff = findRegionsToFilerOutDueSystematicallyLowCoverage(normal)
+    regionsToFilerOutOff = findRegionsToFilerOutDueSystematicallyLowCoverage(normalOff)
   }
   if (length(regionsToFilerOutOff) > 0){
     normalOff = normalOff[-regionsToFilerOutOff,] + 10**-20
@@ -814,7 +814,7 @@ if (framework == "germline") {
       
       autosomesOff = which(!bedFileOfftarget[,1] %in% c("chrX", "chrY"))
       mediansAndSdsOff = calculateLocationAndScale(bedFileOfftarget, coverageOff, genderOfSamplesOff, autosomesOff)
-      coverage.normalised.off = sweep(coverageOff, 1, mediansAndSds[[1]][,1] + 10**-40, FUN="/")
+      coverage.normalised.off = sweep(coverageOff, 1, mediansAndSdsOff[[1]][,1] + 10**-40, FUN="/")
       rm(coverageOff)
       gc()
       sdsOfProbesOff = trimValues(as.numeric(mediansAndSdsOff[[1]][,2]), 0.01)

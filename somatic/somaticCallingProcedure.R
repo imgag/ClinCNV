@@ -442,7 +442,7 @@ somaticCalling <- function(matrixOfLogFold) {
               resultBedForOrdering = rbind(resultBedForOrdering, bedFileForCluster[which(bedFileForCluster[,1] == chrom),])
             }
           if (sampleInOfftarget) {
-            if (nrow(chrMatrixOfLikeliksOff) > 0) {
+            if (!is.null(nrow(chrMatrixOfLikeliksOff)) && nrow(chrMatrixOfLikeliksOff) > 0) {
               resultMatrixOfLikelihoods = rbind(resultMatrixOfLikelihoods, chrMatrixOfLikeliksOff)
               resultBedForOrdering = rbind(resultBedForOrdering, bedFileForClusterOff[which(bedFileForClusterOff[,1] == chrom),])
             }

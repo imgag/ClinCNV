@@ -23,6 +23,18 @@
   Binomial(depth, expected alt fraction). `--het-balance` (default 0.5) sets
   the BAF of a balanced het SNV; real data is closer to 0.48.
 
+* **off-targets** (tumor-normal and tumor-only only, not germline): the genome
+  (centromere bands skipped) is tiled into 100 kb bins (`--offtarget-bin`,
+  0 = none). Reads per bin ~ `Poisson(lambda * eff * g * CN / 2)` with
+  `lambda = depth * bin / 150`, a per-bin efficiency `eff ~ Gamma(5, 1/5)`
+  shared by all samples and per-sample noise `g ~ Gamma(10, 1/10)`; the file holds
+  the mean depth (as `BedCoverage` writes it), on average 0.05x
+  (`--offtarget-depth`, per sample x U(0.6, 1.4)). A bin gets the copy number of
+  the nearest target. Off-targets use their own random stream, so the on-target
+  coverage and the BAFs are the same with or without them. Files:
+  `offtarget.bed`, `tumor_normal/{normal,tumor}_offtarget.cov`,
+  `tumor_only/normal_offtarget.cov`.
+
 ## Running
 
 ```
@@ -33,6 +45,15 @@ Rscript clinCNV.R --normal sim/tumor_normal/normal.cov --tumor sim/tumor_normal/
   --pair sim/tumor_normal/pairs.txt --bafFolder sim/tumor_normal/bafs --bed sim/bed.bed --out res_tn --hg38 --folderWithScript $PWD
 Rscript clinCNV.R --normal sim/tumor_only/normal.cov --onlyTumor --bafFolder sim/tumor_only/bafs \
   --bed sim/bed.bed --out res_to --hg38 --folderWithScript $PWD
+
+# with off-targets
+Rscript clinCNV.R --normal sim/tumor_normal/normal.cov --tumor sim/tumor_normal/tumor.cov \
+  --pair sim/tumor_normal/pairs.txt --bafFolder sim/tumor_normal/bafs --bed sim/bed.bed \
+  --normalOfftarget sim/tumor_normal/normal_offtarget.cov --tumorOfftarget sim/tumor_normal/tumor_offtarget.cov \
+  --bedOfftarget sim/offtarget.bed --out res_tn_off --hg38 --folderWithScript $PWD
+Rscript clinCNV.R --normal sim/tumor_only/normal.cov --onlyTumor --bafFolder sim/tumor_only/bafs \
+  --normalOfftarget sim/tumor_only/normal_offtarget.cov --bedOfftarget sim/offtarget.bed \
+  --bed sim/bed.bed --out res_to_off --hg38 --folderWithScript $PWD
 
 python3 helper_scripts/compare_simulation.py --sim sim --mode germline     --res res_gl
 python3 helper_scripts/compare_simulation.py --sim sim --mode tumor_normal --res res_tn
@@ -78,7 +99,14 @@ is in [`doc/benchmark/`](benchmark/README.md). It was made with:
 python3 helper_scripts/simulate_cohorts.py --out sim40 --cohorts tumor_normal --n 40 --targets 60000 --max-clones 3 --seed 2
 Rscript clinCNV.R --normal sim40/tumor_normal/normal.cov --tumor sim40/tumor_normal/tumor.cov \
   --pair sim40/tumor_normal/pairs.txt --bafFolder sim40/tumor_normal/bafs --bed sim40/bed.bed --out res40 --hg38 --folderWithScript $PWD
-python3 helper_scripts/benchmark_report.py --sim sim40 --res res40 --out doc/benchmark --notes doc/benchmark/findings.md
+python3 helper_scripts/benchmark_report.py --sim sim40 --res res40 --out doc/benchmark --notes doc/benchmark/findings.md \
+  --baseline res40_earliest --baseline-label "earliest version" --label "current version"
 ```
+
+`--baseline` adds a side-by-side table and plot for another ClinCNV version run on the
+same data; `res40_earliest` is commit `27cb0dd` (the code when this repository was
+created) with two R 4.x crash fixes, see `doc/benchmark/findings.md`. That version
+takes ~12 min per pair, and the original skips a pair whose output folder already
+exists, so delete half-finished folders before re-running.
 
 The tumor-normal run takes ~5 min split over 4 processes (58k targets, 40 pairs) since the somatic speedup.

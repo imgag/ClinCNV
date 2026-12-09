@@ -32,6 +32,18 @@ Outputs (under --out):
   tumor_only/{normal.cov,bafs/*.tsv,truth_*.tsv}
     (tumor_only/normal.cov holds background normals and the tumors together,
      as ClinCNV's --onlyTumor mode expects)
+  off-targets (tumor-normal and tumor-only only; --offtarget-bin 0 disables):
+  offtarget.bed, tumor_normal/{normal,tumor}_offtarget.cov,
+  tumor_only/normal_offtarget.cov
+
+Off-targets: the genome (centromere bands skipped) is tiled into
+--offtarget-bin bp bins. Reads per bin ~ Poisson(lambda * eff * g * CN / 2),
+lambda = depth * bin / read length, eff ~ Gamma(5, 1/5) per bin (shared by all
+samples), g ~ Gamma(10, 1/10) per bin and sample (extra noise). The written
+value is the mean depth (reads * read length / bin), mean --offtarget-depth
+(default 0.05x). The copy number of a bin is the one of the nearest target.
+Off-target data come from a separate random stream, so on-target data and
+BAFs are identical with and without off-targets.
 
 Usage:
   python3 helper_scripts/simulate_cohorts.py --out sim --n 25 --seed 1
@@ -78,6 +90,41 @@ def make_bed(cyto, n_targets, rng):
     chroms = np.array(chroms)
     gc = np.round(rng.uniform(0.35, 0.65, len(starts)), 2)
     return chroms, starts, starts + TARGET_LEN, gc, spacing
+
+
+def make_offtarget_bed(cyto, bin_len, rng):
+    """Tile every chromosome (centromere bands skipped) into bin_len bins."""
+    chroms, starts = [], []
+    for chrom in sorted(cyto, key=lambda c: (len(c), c)):
+        length, cs, ce = cyto[chrom]
+        pos = np.arange(0, length - bin_len + 1, bin_len)
+        pos = pos[(pos + bin_len <= cs) | (pos >= ce)]
+        chroms += [chrom] * len(pos)
+        starts.append(pos)
+    starts = np.concatenate(starts)
+    chroms = np.array(chroms)
+    gc = np.round(rng.uniform(0.35, 0.55, len(starts)), 2)
+    return chroms, starts, starts + bin_len, gc
+
+
+def nearest_target(off_chroms, off_mid, chroms, starts, chrom_idx):
+    """Index of the on-target closest to each off-target bin (same chromosome)."""
+    out = np.zeros(len(off_chroms), int)
+    for chrom in np.unique(off_chroms):
+        sel = np.where(off_chroms == chrom)[0]
+        idx = chrom_idx[chrom]
+        st = starts[idx]
+        j = np.clip(np.searchsorted(st, off_mid[sel]), 1, len(st) - 1)
+        left_closer = (off_mid[sel] - st[j - 1]) < (st[j] - off_mid[sel])
+        out[sel] = idx[np.where(left_closer, j - 1, j)]
+    return out
+
+
+def simulate_offtarget(sample, depth, eff, nearest, bin_len, read_len, rng):
+    lam = depth * bin_len / read_len
+    noise = rng.gamma(10, 1 / 10.0, len(eff))
+    reads = rng.poisson(lam * eff * noise * sample.total()[nearest] / 2.0)
+    return np.round(reads * read_len / bin_len, 4)
 
 
 # ---------------------------------------------------------- utilities ----
@@ -272,6 +319,11 @@ def main():
     ap.add_argument("--min-long", type=int, default=10)
     ap.add_argument("--max-long", type=int, default=30)
     ap.add_argument("--cohorts", default="germline,tumor_normal,tumor_only")
+    ap.add_argument("--offtarget-bin", type=int, default=100000,
+                    help="off-target bin length in bp for tumor-normal and tumor-only; 0 = no off-targets")
+    ap.add_argument("--offtarget-depth", type=float, default=0.05,
+                    help="mean off-target depth (x); per-sample depth is U(0.6, 1.4) x this")
+    ap.add_argument("--read-len", type=int, default=150, help="read length for off-target read counts")
     args = ap.parse_args()
 
     rng = np.random.default_rng(args.seed)
@@ -294,6 +346,23 @@ def main():
         return float(rng.uniform(args.min_depth, args.max_depth))
 
     cohorts = args.cohorts.split(",")
+
+    off = None
+    if args.offtarget_bin > 0 and ("tumor_normal" in cohorts or "tumor_only" in cohorts):
+        # separate random stream: on-target data do not change with off-targets
+        orng = np.random.default_rng([args.seed, 7])
+        oc, os_, oe, ogc = make_offtarget_bed(cyto, args.offtarget_bin, orng)
+        near = nearest_target(oc, (os_ + oe) // 2, chroms, starts, chrom_idx)
+        oeff = orng.gamma(5, 1 / 5.0, len(oc))
+        with open(os.path.join(args.out, "offtarget.bed"), "w") as fh:
+            for i in range(len(oc)):
+                fh.write("%s\t%d\t%d\t%.2f\n" % (oc[i], os_[i], oe[i], ogc[i]))
+        print("off-target bed: %d bins of %d bp" % (len(oc), args.offtarget_bin))
+
+        def off_cov(samples):
+            return [simulate_offtarget(s, args.offtarget_depth * float(orng.uniform(0.6, 1.4)), oeff,
+                                       near, args.offtarget_bin, args.read_len, orng) for s in samples]
+        off = (oc, os_, oe, off_cov)
 
     if "germline" in cohorts:
         d = os.path.join(args.out, "germline")
@@ -331,6 +400,9 @@ def main():
         if mode == "tumor_normal":
             write_cov(os.path.join(d, "normal.cov"), chroms, starts, ends, normals, ncov)
             write_cov(os.path.join(d, "tumor.cov"), chroms, starts, ends, tumors, tcov)
+            if off:
+                write_cov(os.path.join(d, "normal_offtarget.cov"), *off[:3], normals, off[3](normals))
+                write_cov(os.path.join(d, "tumor_offtarget.cov"), *off[:3], tumors, off[3](tumors))
             with open(os.path.join(d, "pairs.txt"), "w") as fh:
                 for nrm, tum in zip(normals, tumors):
                     fh.write("%s,%s\n" % (tum.name, nrm.name))
@@ -339,6 +411,9 @@ def main():
             # background, the tumors are mixed into the same file.
             write_cov(os.path.join(d, "normal.cov"), chroms, starts, ends,
                       normals + tumors, ncov + tcov)
+            if off:
+                write_cov(os.path.join(d, "normal_offtarget.cov"), *off[:3], normals + tumors,
+                          off[3](normals + tumors))
         write_truth(d, chroms, starts, ends, truth_rows, sample_rows)
         print("%s: %d tumors" % (mode, len(tumors)))
 
