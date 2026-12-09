@@ -116,8 +116,8 @@ option_list = list(
   make_option("--minimumNumOfElemsInCluster", type="integer", default=10000, 
               help="minimum number of elements in cluster (done for germline), default=100, clustering happens only if number of samples bigger than 3 by number of elements in cluster", metavar="number"),  
   
-  make_option("--visulizationIGV", action="store_true", default=T, 
-              help="if you dont need IGV tracks as output, specify this flag (as printing out IGV tracks slows down the program)"),  
+  make_option("--visulizationIGV", action="store_false", default=T, 
+              help="specify this flag to skip writing the IGV tracks (writing them slows down the program)"),  
   
   make_option("--clonePenalty", type="integer", default=100, 
               help="penalty for each additional clone (if you feel that you have some false positive clones, increase this value from default 100; it was 300 before 2026-12)"),  

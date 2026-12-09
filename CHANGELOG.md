@@ -8,6 +8,7 @@ Developed by German Demidov together with Claude (an AI model by Anthropic), sta
 
 - R 4.x support: fixed `if()` conditions on vectors (errors since R 4.2) in the BAF reading and the length-based normalisation, the R version check, Rcpp detection and the stringsAsFactors default of R 4.0.
 - Exit with status 1 on input errors.
+- `--visulizationIGV` now turns the IGV tracks off as documented (before, the flag had no effect).
 - `--numberOfThreads`: germline samples are called in parallel (one forked process per sample) and the cohort-wide steps use parallel workers. If workers can not be started or a worker fails, the run continues sequentially. Sequential and parallel results are identical.
 - Germline calling about 6x faster on one thread (README example: 15 min -> 2.5 min, 1.2 min with 4 threads), identical output.
 - Somatic calling about 10x faster (BAF likelihoods, clone search, segment scoring), identical output. Optional C++ code via `Rcpp`, with an R fallback when Rcpp or a compiler is missing.
