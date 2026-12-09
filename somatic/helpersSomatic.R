@@ -5,11 +5,11 @@ findSDsOfSamples <- function(pairs, normalCov, tumorCov, bedFileForCalc, borders
   whichAreMales = which(colnames(normalCov) %in% names(males))
   whichAreFemales = which(colnames(normalCov) %in% names(females))
   chrX = which(bedFileForCalc[,1] == "chrX")
-  for (i in 1:length(chrX)) {
+  for (i in seq_along(chrX)) {
     normalCov[chrX[i],whichAreMales] = sample(normalCov[chrX[i],whichAreFemales], length(whichAreMales), replace = T)
   }
   chrY = which(bedFileForCalc[,1] == "chrY")
-  for (i in 1:length(chrY)) {
+  for (i in seq_along(chrY)) {
     normalCov[chrY[i],whichAreFemales] = sample(normalCov[chrY[i],whichAreMales], length(whichAreFemales), replace = T)
   }
   
@@ -639,14 +639,14 @@ normalizeToCommonMedian <- function(normalCov, tumorCov, bedFileForCalc, genderO
   whichAreMales = which(colnames(normalCovForCalc) %in% names(males))
   whichAreFemales = which(colnames(normalCovForCalc) %in% names(females))
   chrX = which(bedFileForCalc[,1] == "chrX")
-  for (i in 1:length(chrX)) {
+  for (i in seq_along(chrX)) {
     normalCovForCalc[chrX[i],whichAreMales] = sample(normalCovForCalc[chrX[i],whichAreFemales], length(whichAreMales), replace = T)
   }
   for (i in chrX) {
     mediansOfCoverageAfterNorm[i] = median(normalCovForCalc[i,])
   }
   chrY = which(bedFileForCalc[,1] == "chrY")
-  for (i in 1:length(chrY)) {
+  for (i in seq_along(chrY)) {
     normalCovForCalc[chrY[i],whichAreFemales] = sample(normalCovForCalc[chrY[i],whichAreMales], length(whichAreFemales), replace = T)
   }
   for (i in chrY) {

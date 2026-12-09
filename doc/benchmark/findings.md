@@ -1,6 +1,26 @@
 ## Findings
 
-Run on 2026-12-09 on master after the somatic speedup and the balanced-state BAF fix, with the tuned defaults: `--clonePenalty 100`, `--penaltyHigherCopy 1`, `--penaltyHigherCopyOneSegment 0.003`, `--minimumPurity 20`, `--minimumClone 0.15`. Data: `simulate_cohorts.py --cohorts tumor_normal --n 40 --targets 60000 --max-clones 3 --seed 2`.
+Run on 2026-12-09. **Current version**: master after PR #9 plus this change, with the defaults `--clonePenalty 100`, `--penaltyHigherCopy 1`, `--penaltyHigherCopyOneSegment 0.003`, `--minimumPurity 20`, `--minimumClone 0.15`, `--clonalityForChecking 0.3`. **Earliest version**: commit `27cb0dd`, the code as it was when this repository was created, before any of the changes below, run with its own defaults. To run at all on R 4.x it needed two crash fixes that change nothing else (`if()` on a vector, an error since R 4.2: `bafSegmentation.R` as in `79e8381`, and `identical(allowedChroms, "")` in `lengthBasedNormalization`). Data: `simulate_cohorts.py --cohorts tumor_normal --n 40 --targets 60000 --max-clones 3 --seed 2` (on-target and BAF only, the same files for both versions).
+
+### What changed since the earliest version
+
+| | earliest | current |
+|---|---|---|
+| target precision | 0.835 | 0.993 |
+| copy number correct among found CNAs | 93.1% | 95.5% |
+| balanced gains (2/2) with the right copy number | 83 / 112 | 102 / 112 |
+| purity MAE / max error | 0.042 / 0.471 | 0.009 / 0.032 |
+| per-CNA clonality MAE | 0.035 | 0.020 |
+| single-clone tumors reported with one clone | 0 / 18 | 18 / 18 |
+| samples with the right clone structure | 10 / 40 | 31 / 40 |
+| calling time per pair (this container) | ~12 min | ~16 s |
+
+- The earliest version always reports at least two clones: every one of the 18 single-clone tumors gets a spurious second clone, usually 0.025 above the real one (e.g. 0.725 and 0.7), sometimes far away (TN19: 0.975 next to the true 0.5, which is where the 0.471 purity error comes from). Fixed in PR #5 (single clone allowed, minimum purity and minimum clone size).
+- Precision 0.835 -> 0.993 comes mostly from the halved BAF likelihood of balanced states (PR #8), which made the earliest version call false whole-arm LOH and allelic imbalance at low clonality; the fixes of PR #5 (purity column indices, clone search) add the rest.
+- The clonal-structure penalties were retuned in PR #9 (below).
+- The time is the calling step only (data preparation is ~1 min for both). The earliest version ran with 6-7 processes at once and the current one with 3, so this is not a controlled timing, but the ~10x somatic speedup of PR #7 is the main reason.
+
+A true clone counts as found within 0.05 of an inferred clonality; since this run the clone structure also has to have the right number of clones, otherwise the earliest version's duplicate clones (0.725 next to 0.7) counted as right. For the current version the number is the same either way (31).
 
 ### Tuning of the clonal-structure penalties
 
@@ -26,19 +46,37 @@ Full runs (40 pairs):
 | per-CNA clonality MAE | 0.026 | 0.021 | 0.021 |
 | target precision | 0.994 | 0.993 | 0.993 |
 
-### What still limits subclones: the first-pass BAF QC
+### The first-pass BAF QC (`--clonalityForChecking`)
 
-In the first pass, CNAs with clonality below `--clonalityForChecking` (0.4) are removed unless their BAF deviation is significant. In the run with the old defaults that check removed 54 CNAs, and 53 of them were real subclonal CNAs (true cell fractions 0.15-0.56). Balanced gains (2/2) show no BAF shift, so they are always removed. Their clones then never enter the clone search. This is not one of the three penalties, so the default is unchanged, but with the new defaults:
+In the first pass, CNAs with clonality below `--clonalityForChecking` are removed unless their BAF deviation is significant. With the old default 0.4 that check removed 54 CNAs in the run with the old penalties, and 53 of them were real subclonal CNAs (true cell fractions 0.15-0.56). Balanced gains (2/2) show no BAF shift, so they are always removed below the threshold, and their clones then never enter the clone search. The default is now 0.3, a compromise for noisy real data, where this QC protects against noise-driven low-clonality calls. On this cohort 0.3 gives the same result as 0.4:
 
-| `--clonalityForChecking` | 0.4 (default) | 0.25 | 0.15 |
-|---|---|---|---|
-| right clone structure | 31 | 32 | 32 |
-| true clones found / spurious | 63, 1 | 65, 1 | 66, 2 |
-| CN correct among found | 95.5% | 96.1% | 95.9% |
-| target precision | 0.993 | 0.993 | 0.990 |
-
-On real data this QC protects against noise-driven low-clonality calls, so lowering it is worth trying only on clean data.
+| `--clonalityForChecking` | 0.4 (old) | 0.3 (new default) | 0.25 | 0.15 |
+|---|---|---|---|---|
+| right clone structure | 31 | 31 | 32 | 32 |
+| true clones found / spurious | 63, 1 | 63, 1 | 65, 1 | 66, 2 |
+| CN correct among found | 95.5% | 95.5% | 96.1% | 95.9% |
+| target precision | 0.993 | 0.993 | 0.993 | 0.990 |
 
 ### Remaining errors
 
 Clones at 0.15-0.17 (TN01, TN16, TN21, TN39) sit at the `--minimumClone` edge and are mostly missed. Some middle clones are still merged (TN02 0.52, TN35 0.49), and TN03 (0.33) and TN24 (0.23) lose their subclone to the BAF QC. TN13 still gets one spurious 0.15 clone (a false LOH on chr17).
+
+### Off-target coverage (separate cohort)
+
+`simulate_cohorts.py --n 25 --seed 1` with its default off-targets (100 kb bins, ~0.05x, see `doc/simulation_testing.md`); 29,099 targets, i.e. about one target per 100 kb, so the off-target bins add little resolution here. Before this change both somatic modes crashed with off-targets: tumor-only as soon as no off-target bin was filtered at reading (`x[-integer(0),]` empties the table), tumor-normal on chromosomes without off-target bins (chrY). With the crashes fixed, three off-target bugs were found and fixed too: the low-coverage filter for off-target bins used the on-target bed (this dropped the chrY bins), the "systematically low coverage" filter was computed on on-target data and its row numbers removed from the off-target table, and in tumor-only and germline mode the off-target coverage was divided by the on-target medians.
+
+| | tumor-normal, on-target only | + off-targets (bugs) | + off-targets (fixed) |
+|---|---|---|---|
+| target sensitivity / precision | 0.962 / 0.993 | 0.963 / 0.993 | 0.963 / 0.993 |
+| CN correct among found | 97.6% | 97.9% | 97.9% |
+| purity MAE | 0.014 | 0.009 | 0.009 |
+| right clone structure | 20 / 25 | 21 / 25 | 21 / 25 |
+
+| | tumor-only, on-target only | + off-targets (bugs) | + off-targets (fixed) |
+|---|---|---|---|
+| target sensitivity / precision | 0.979 / 0.993 | 0.982 / 0.992 | 0.980 / 0.990 |
+| events found | 683 / 726 | 700 / 726 | 700 / 726 |
+| germline CNVs found | 62 / 87 | 78 / 87 | 79 / 87 |
+| CN correct among found | 95.3% | 96.0% | 95.3% |
+
+Off-targets mainly help the short germline CNVs in tumor-only mode. The three bug fixes change little on this data (in tumor-normal only the male chrY bins come back; in tumor-only TO01 loses precision, 0.993 -> 0.936, and TO11 gets a spurious 0.15 clone, while most samples gain slightly), so the fixes are for correctness, not for these numbers. On real off-target data, with stronger GC and mappability effects than this simulation, using the right medians should matter more; that was not tested here.

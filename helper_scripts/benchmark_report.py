@@ -124,8 +124,82 @@ def analyse(sim, res):
         r["main_inferred"] = max(r["inferred"]) if r["inferred"] else np.nan
         r["clones_found"] = sum(any(abs(i - t) <= MATCH for i in r["inferred"]) for t in r["true_f"])
         r["clones_spurious"] = sum(not any(abs(i - t) <= MATCH for t in r["true_f"]) for i in r["inferred"])
-        r["structure_ok"] = r["clones_found"] == len(r["true_f"]) and r["clones_spurious"] == 0
+        # every true clone matched, no unmatched inferred clone, and no extra clone next to a true one
+        r["structure_ok"] = (r["clones_found"] == len(r["true_f"]) and r["clones_spurious"] == 0
+                             and len(r["inferred"]) == len(r["true_f"]))
     return bed, out
+
+
+def summary_metrics(rows, cx=None, cy=None):
+    """[(metric, formatted value)] for the summary table."""
+    ev = [e for r in rows for e in r["events"]]
+    found = [e for e in ev if e["found"]]
+    tp = sum(r["tp"] for r in rows); fp = sum(r["fp"] for r in rows); fn_ = sum(r["fn"] for r in rows)
+    if cx is None:
+        cx = [t for r in rows for t in r["true_f"]]
+        cy = [min(r["inferred"], key=lambda i: abs(i - t)) if r["inferred"] else np.nan
+              for r in rows for t in r["true_f"]]
+    pur_x = [r["purity"] for r in rows]; pur_y = [r["main_inferred"] for r in rows]
+    pur_err = np.array(pur_y) - np.array(pur_x)
+    cl_x = [e["f"] for e in found]; cl_y = [e["called_f"] for e in found]
+    cl_err = np.array(cl_y) - np.array(cl_x)
+    cl_err = cl_err[~np.isnan(cl_err)]
+    sub = [(t, min(r["inferred"], key=lambda i: abs(i - t)) if r["inferred"] else np.nan)
+           for r in rows for t in r["true_f"][1:]]
+    out = [
+        ("target sensitivity / precision", "%.3f / %.3f" % (tp / max(tp + fn_, 1), tp / max(tp + fp, 1))),
+        ("CNAs found (>= 50% of targets called)", "%d / %d (%.1f%%)" % (len(found), len(ev), 100 * len(found) / max(len(ev), 1))),
+        ("copy number correct among found", "%.1f%%" % (100 * sum(e["cn_ok"] for e in found) / max(len(found), 1))),
+        ("purity: Pearson r, MAE, max abs error", "%.3f, %.3f, %.3f" % (pearson(pur_x, pur_y), np.nanmean(np.abs(pur_err)), np.nanmax(np.abs(pur_err)))),
+        ("purity within 0.025 / 0.05", "%d / %d of %d" % (np.sum(np.abs(pur_err) <= 0.0251), np.sum(np.abs(pur_err) <= 0.0501), len(rows))),
+        ("per-CNA clonality: Pearson r, MAE, median error", "%.3f, %.3f, %+.3f" % (pearson(cl_x, cl_y), np.mean(np.abs(cl_err)), np.median(cl_err))),
+        ("per-clone (nearest inferred): Pearson r", "%.3f" % pearson(cx, cy)),
+    ]
+    if sub:
+        out.append(("subclones: Pearson r (n)", "%.3f (%d)" % (pearson([a for a, _ in sub], [b for _, b in sub]), len(sub))))
+    out += [
+        ("true clones found", "%d / %d" % (sum(r["clones_found"] for r in rows), sum(len(r["true_f"]) for r in rows))),
+        ("spurious inferred clones", "%d" % sum(r["clones_spurious"] for r in rows)),
+        ("single-clone tumors reported with one clone", "%d / %d" % (
+            sum(len(r["true_f"]) == 1 and len(r["inferred"]) == 1 for r in rows), sum(len(r["true_f"]) == 1 for r in rows))),
+        ("samples with exactly the right clone structure", "%d / %d" % (sum(r["structure_ok"] for r in rows), len(rows))),
+    ]
+    return out
+
+
+def count_by_type(rows):
+    by_type = defaultdict(lambda: [0, 0, 0])
+    for e in (e for r in rows for e in r["events"]):
+        by_type[e["type"]][1] += 1
+        by_type[e["type"]][0] += e["found"]
+        by_type[e["type"]][2] += e["cn_ok"]
+    return by_type
+
+
+def plot_comparison(base_rows, rows, base_label, label, path):
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4.5), sharey=True)
+    for ax, rr, lab in ((axes[0], base_rows, base_label), (axes[1], rows, label)):
+        x = [t for r in rr for t in r["true_f"]]
+        y = [min(r["inferred"], key=lambda i: abs(i - t)) if r["inferred"] else 0 for r in rr for t in r["true_f"]]
+        ok = sum(r["structure_ok"] for r in rr)
+        ax.plot([0, 1], [0, 1], color="#999", lw=1, ls="--")
+        ax.fill_between([0, 1], [-MATCH, 1 - MATCH], [MATCH, 1 + MATCH], color="#ddd", alpha=0.5)
+        ax.scatter(x, y, s=20, c=[1 + k for r in rr for k in range(len(r["true_f"]))], cmap="viridis",
+                   vmin=1, vmax=3, edgecolor="k", lw=0.3)
+        # inferred clones that are not the nearest one of any true clone: extra or spurious
+        ex, ey = [], []
+        for r in rr:
+            used = {min(r["inferred"], key=lambda i: abs(i - t)) for t in r["true_f"]} if r["inferred"] else set()
+            for i in r["inferred"]:
+                if i not in used:
+                    ex.append(min(r["true_f"], key=lambda t: abs(i - t))); ey.append(i)
+        ax.scatter(ex, ey, s=30, marker="x", color="#d62728", label="extra inferred clone (n=%d)" % len(ex))
+        ax.legend(fontsize=7, loc="upper left")
+        ax.set_xlim(0, 1.02); ax.set_ylim(0, 1.02)
+        ax.set_xlabel("true clone cell fraction")
+        ax.set_title("%s: right structure %d/%d" % (lab, ok, len(rr)), fontsize=10)
+    axes[0].set_ylabel("nearest inferred clonality")
+    fig.tight_layout(); fig.savefig(path, dpi=110); plt.close(fig)
 
 
 # ------------------------------------------------------------- plots ----
@@ -261,9 +335,13 @@ def main():
     ap.add_argument("--title", default="ClinCNV tumor-normal benchmark on simulated data")
     ap.add_argument("--n-igv", type=int, default=6, help="number of worst samples to show")
     ap.add_argument("--notes", help="markdown file inserted after the summary (e.g. hand-written findings)")
+    ap.add_argument("--baseline", help="ClinCNV --out folder of another version on the same data, for a comparison table")
+    ap.add_argument("--baseline-label", default="baseline")
+    ap.add_argument("--label", default="this version")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     bed, rows = analyse(args.sim, args.res)
+    base_rows = analyse(args.sim, args.baseline)[1] if args.baseline else None
     genome = Genome(bed)
 
     plot_purity(rows, os.path.join(args.out, "purity.png"))
@@ -289,66 +367,76 @@ def main():
 
     # ---- numbers
     ev = [e for r in rows for e in r["events"]]
-    found = [e for e in ev if e["found"]]
-    tp = sum(r["tp"] for r in rows); fp = sum(r["fp"] for r in rows); fn_ = sum(r["fn"] for r in rows)
-    by_type = defaultdict(lambda: [0, 0, 0])
-    for e in ev:
-        by_type[e["type"]][1] += 1
-        by_type[e["type"]][0] += e["found"]
-        by_type[e["type"]][2] += e["cn_ok"]
+    by_type = count_by_type(rows)
+    base_by_type = count_by_type(base_rows) if base_rows is not None else None
     by_clone = defaultdict(lambda: [0, 0])
     for e in ev:
         by_clone[e["clone"]][1] += 1
         by_clone[e["clone"]][0] += e["found"]
-    pur_x = [r["purity"] for r in rows]; pur_y = [r["main_inferred"] for r in rows]
-    pur_err = np.array(pur_y) - np.array(pur_x)
-    cl_x = [e["f"] for e in found]; cl_y = [e["called_f"] for e in found]
-    cl_err = np.array(cl_y) - np.array(cl_x)
-    cl_err = cl_err[~np.isnan(cl_err)]
-    nclone = defaultdict(int)
-    for r in rows:
-        nclone[(len(r["true_f"]), len(r["inferred"]))] += 1
-    sub = [(t, y) for r in rows for t, y in [(t, min(r["inferred"], key=lambda i: abs(i - t)) if r["inferred"] else np.nan)
-                                             for t in r["true_f"][1:]]]
 
     L = []
     L.append("# %s\n" % args.title)
     L.append("Generated by `helper_scripts/benchmark_report.py` from `%s` (truth) and `%s` (ClinCNV output).\n"
              % (os.path.basename(os.path.normpath(args.sim)), os.path.basename(os.path.normpath(args.res))))
     L.append("%d tumor-normal pairs, %d targets, %d somatic CNAs. A true clone counts as found when an inferred "
-             "clonality is within %.2f of it.\n" % (len(rows), len(bed[0]), len(ev), MATCH))
-    L.append("## Summary\n")
-    L.append("| metric | value |\n|---|---|")
-    L.append("| target sensitivity / precision | %.3f / %.3f |" % (tp / max(tp + fn_, 1), tp / max(tp + fp, 1)))
-    L.append("| CNAs found (>= 50%% of targets called) | %d / %d (%.1f%%) |" % (len(found), len(ev), 100 * len(found) / max(len(ev), 1)))
-    L.append("| copy number correct among found | %.1f%% |" % (100 * sum(e["cn_ok"] for e in found) / max(len(found), 1)))
-    L.append("| purity: Pearson r, MAE, max abs error | %.3f, %.3f, %.3f |" % (pearson(pur_x, pur_y), np.nanmean(np.abs(pur_err)), np.nanmax(np.abs(pur_err))))
-    L.append("| purity within 0.025 / 0.05 | %d / %d of %d |" % (np.sum(np.abs(pur_err) <= 0.0251), np.sum(np.abs(pur_err) <= 0.0501), len(rows)))
-    L.append("| per-CNA clonality: Pearson r, MAE, median error | %.3f, %.3f, %+.3f |" % (pearson(cl_x, cl_y), np.mean(np.abs(cl_err)), np.median(cl_err)))
-    L.append("| per-clone (nearest inferred): Pearson r | %.3f |" % pearson(cx, cy))
-    if sub:
-        L.append("| subclones: Pearson r (n) | %.3f (%d) |" % (pearson([s[0] for s in sub], [s[1] for s in sub]), len(sub)))
-    L.append("| true clones found | %d / %d |" % (sum(r["clones_found"] for r in rows), sum(len(r["true_f"]) for r in rows)))
-    L.append("| spurious inferred clones | %d |" % sum(r["clones_spurious"] for r in rows))
-    L.append("| samples with exactly the right clone structure | %d / %d |\n" % (sum(r["structure_ok"] for r in rows), len(rows)))
+             "clonality is within %.2f of it; the clone structure is right when every true clone is found and "
+             "the number of inferred clones equals the true one.\n" % (len(rows), len(bed[0]), len(ev), MATCH))
+    summary = summary_metrics(rows, cx, cy)
+    if base_rows is not None:
+        common = {r["name"] for r in rows} & {r["name"] for r in base_rows}
+        bsum = summary_metrics(base_rows)
+        L.append("## %s vs. %s\n" % (args.baseline_label, args.label))
+        if len(common) < len(rows) or len(base_rows) < len(rows):
+            L.append("%s produced results for %d of %d pairs.\n" % (args.baseline_label, len(base_rows), len(rows)))
+        L.append("| metric | %s | %s |\n|---|---|---|" % (args.baseline_label, args.label))
+        bd = dict(bsum)
+        for k, v in summary:
+            L.append("| %s | %s | %s |" % (k, bd.get(k, "-"), v))
+        L.append("")
+        plot_comparison(base_rows, rows, args.baseline_label, args.label, os.path.join(args.out, "comparison.png"))
+        L.append("![comparison](comparison.png)\n")
+        L.append("Every true clone vs. the nearest inferred clonality (grey band = +-%.2f; colour = clone 1/2/3), "
+                 "left: %s, right: %s. Red crosses: inferred clones that are nobody's nearest, plotted at the "
+                 "closest true clone.\n" % (MATCH, args.baseline_label, args.label))
+    else:
+        L.append("## Summary\n")
+        L.append("| metric | value |\n|---|---|")
+        for k, v in summary:
+            L.append("| %s | %s |" % (k, v))
+        L.append("")
 
     if args.notes:
         L.append(open(args.notes).read().rstrip() + "\n")
     L.append("### CNAs by type\n")
-    L.append("| type (major/minor) | found | CN correct among found |\n|---|---|---|")
+    if base_by_type is None:
+        L.append("| type (major/minor) | found | CN correct among found |\n|---|---|---|")
+    else:
+        L.append("| type (major/minor) | found | CN correct among found | found (%s) | CN correct (%s) |\n"
+                 "|---|---|---|---|---|" % (args.baseline_label, args.baseline_label))
     for k in sorted(by_type):
         f, n, ok = by_type[k]
-        L.append("| %s | %d / %d | %d |" % (k, f, n, ok))
+        line = "| %s | %d / %d | %d |" % (k, f, n, ok)
+        if base_by_type is not None:
+            bf, bn, bok = base_by_type[k]
+            line += " %d / %d | %d |" % (bf, bn, bok)
+        L.append(line)
     L.append("\n### CNAs by clone (1 = main)\n")
     L.append("| clone | found |\n|---|---|")
     for k in sorted(by_clone):
         L.append("| %d | %d / %d |" % (k + 1, by_clone[k][0], by_clone[k][1]))
-    L.append("\n### Number of clones (rows: truth, columns: inferred)\n")
-    maxc = max(max(a for a, _ in nclone), max(b for _, b in nclone))
-    L.append("| true \\ inferred | " + " | ".join(str(j) for j in range(0, maxc + 1)) + " |")
-    L.append("|---" * (maxc + 2) + "|")
-    for i in range(1, maxc + 1):
-        L.append("| %d | " % i + " | ".join(str(nclone.get((i, j), 0)) for j in range(0, maxc + 1)) + " |")
+    def clone_table(rr, title):
+        nc = defaultdict(int)
+        for r in rr:
+            nc[(len(r["true_f"]), len(r["inferred"]))] += 1
+        maxc = max(max(a for a, _ in nc), max(b for _, b in nc))
+        L.append("\n### %s\n" % title)
+        L.append("| true \\ inferred | " + " | ".join(str(j) for j in range(0, maxc + 1)) + " |")
+        L.append("|---" * (maxc + 2) + "|")
+        for i in range(1, maxc + 1):
+            L.append("| %d | " % i + " | ".join(str(nc.get((i, j), 0)) for j in range(0, maxc + 1)) + " |")
+    clone_table(rows, "Number of clones (rows: truth, columns: inferred)")
+    if base_rows is not None:
+        clone_table(base_rows, "Number of clones, %s (rows: truth, columns: inferred)" % args.baseline_label)
 
     L.append("\n## Purity\n")
     L.append("![purity](purity.png)\n")
@@ -360,13 +448,22 @@ def main():
     L.append("![structure](clone_structure.png)\n")
 
     L.append("## Per sample\n")
-    L.append("| sample | sex | true clones | inferred clones | CNAs found | sens | prec | structure |\n|---|---|---|---|---|---|---|---|")
+    base_by_name = {r["name"]: r for r in base_rows} if base_rows is not None else None
+    hdr = "| sample | sex | true clones | inferred clones | CNAs found | sens | prec | structure |"
+    if base_by_name is not None:
+        hdr += " inferred (%s) | structure (%s) |" % (args.baseline_label, args.baseline_label)
+    L.append(hdr + "\n" + "|---" * hdr.count(" | ") + "|---|")
     for r in sorted(rows, key=lambda r: r["name"]):
-        L.append("| %s | %s | %s | %s | %d/%d | %.3f | %.3f | %s |" % (
+        line = "| %s | %s | %s | %s | %d/%d | %.3f | %.3f | %s |" % (
             r["name"], r["sex"], ", ".join("%.3f" % f for f in r["true_f"]),
             ", ".join("%.3g" % f for f in r["inferred"]),
             sum(e["found"] for e in r["events"]), len(r["events"]), r["sens"], r["prec"],
-            "ok" if r["structure_ok"] else "differs"))
+            "ok" if r["structure_ok"] else "differs")
+        if base_by_name is not None:
+            b = base_by_name.get(r["name"])
+            line += (" %s | %s |" % (", ".join("%.3g" % f for f in b["inferred"]) or "none",
+                                     "ok" if b["structure_ok"] else "differs")) if b else " - | - |"
+        L.append(line)
 
     L.append("\n## Whole-sample views\n")
     L.append("IGV-like genome-wide views. Top: log2 tumor/normal coverage ratio per target (grey), truth "
