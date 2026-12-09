@@ -53,6 +53,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 
 BASES = {"A", "C", "G", "T"}
 SYMBOLIC_NON_REF = {"<NON_REF>", "<*>", "*"}
+PRIMARY_CHROMOSOMES = {str(i) for i in range(1, 23)} | {"X", "Y"}
 
 
 def log(message: str) -> None:
@@ -697,8 +698,8 @@ def run_build_panel(args) -> None:
             continue
         if af < args.min_af or af > args.max_af:
             continue
-        if chrom_key(fields[0]) == "M":
-            continue  # mitochondrial sites tell nothing about allele balance (and chrM differs in hg19)
+        if not args.all_contigs and chrom_key(fields[0]) not in PRIMARY_CHROMOSOMES:
+            continue  # chrM tells nothing about allele balance; alt/random contigs are not in target BEDs
         pos = int(fields[1])
         if targets is not None and not targets.contains(fields[0], pos):
             continue
@@ -787,6 +788,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--bed", help="keep only SNVs in these target regions")
     p.add_argument("--padding", type=int, default=100, help="padding around BED regions [100]")
     p.add_argument("--keep-filtered", action="store_true", help="keep variants that did not PASS")
+    p.add_argument("--all-contigs", action="store_true",
+                   help="keep chrM and alt/random/unplaced contigs (default: chr1-22, X, Y)")
     p.set_defaults(func=run_build_panel)
     return parser
 
