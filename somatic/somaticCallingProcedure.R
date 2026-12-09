@@ -748,6 +748,8 @@ somaticCalling <- function(matrixOfLogFold) {
             bestCombination = 1
             
             for (q in 1:ncol(combinationsOfPurities)) {
+              # the main (largest) clone has to reach --minimumPurity
+              if (max(uniqueLocalPurities[combinationsOfPurities[,q]]) < opt$minimumPurity / 100 - 10**-6) next
               minResultForCombination = as.numeric(opt$clonePenalty) * m
               positionsWithSpecifiedPurities = combinationsOfPurities[,q]
               if (length(intersect(

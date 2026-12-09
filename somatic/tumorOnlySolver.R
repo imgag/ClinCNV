@@ -10,7 +10,8 @@ minor_alleles = c(1,0)
 purities <- c(0,0)
 
 
-purity <- seq(from=0.01 * opt$minimumPurity, to=1, 0.01 * opt$purityStep)
+# clones smaller than --minimumClone are not part of the model at all
+purity <- seq(from=0.01 * opt$minimumClone, to=1, 0.01 * opt$purityStep)
 
 major_allele_cn = 0:15
 minor_allele_cn = 0:2
@@ -280,6 +281,8 @@ for (sam_no in 1:ncol(coverage.normalised)) {
         combination_of_purities <- combn(putential_purities, num_of_clones)
         winning_combination = combination_of_purities[,1]
         for (i in 1:ncol(combination_of_purities)) {
+          # the main (largest) tumor clone has to reach --minimumPurity
+          if (max(combination_of_purities[,i]) < opt$minimumPurity / 100 - 10**-6) next
           vector_of_allowed_purities_cancer <- c(vector_of_allowed_purities, combination_of_purities[,i])
           matrix_of_likeliks_for_purity_limited = matrix_of_likeliks_for_purity[, which(local_purities %in% vector_of_allowed_purities_cancer), drop=F]
 
@@ -293,6 +296,7 @@ for (sam_no in 1:ncol(coverage.normalised)) {
       }
       
       for (num_of_clones in 1:4) {
+        if (length(best_purities_scores) < num_of_clones || is.null(best_purities_scores[[num_of_clones]])) next
         if (best_purities_scores[[num_of_clones]] < final_sum) {
           winning_purities <- best_purities[[num_of_clones]]
           final_sum = best_purities_scores[[num_of_clones]]
