@@ -568,7 +568,9 @@ lengthBasedNormalization = function(coverage, bedFile, allowedChroms="") {
   
   for (j in 1:ncol(coverage)) {
     chromsToRemain = c()
-    if (allowedChroms == "") {
+    # identical() instead of ==: allowedChroms is a list when BAFs are used, and since
+    # R 4.2 an if() condition of length > 1 is an error
+    if (identical(allowedChroms, "")) {
       chromsToRemain = chromsToRemainSex
     } else {
       tumorName = colnames(coverage)[j]
@@ -780,7 +782,10 @@ addParalogousRegions <- function(left_borders, right_borders, ends_of_chroms) {
 }
 
 
+# Use the C++ version of maxSubArraySum when Rcpp is available AND a compiler works;
+# otherwise (e.g. no build tools installed) fall back to the pure R version below.
 if (Rcpp_global) {
+  Rcpp_global = tryCatch({
   cppFunction('NumericVector maxSubArraySum(NumericVector x) {
               double bestSoFar = 0;
               double bestNow = 0;
@@ -817,8 +822,14 @@ if (Rcpp_global) {
               out[2] = bestStopIndexSoFar + 1;
               }
               return out;
-}')
-} else {
+}', env = environment())
+    TRUE
+  }, error = function(e) {
+    print(paste("Rcpp is installed but compiling maxSubArraySum failed, using the slower R version:", conditionMessage(e)))
+    FALSE
+  })
+}
+if (!Rcpp_global) {
   maxSubArraySum <- function(x){
     coord_of_max = which.max(x)
     maximum_single_likelihood = x[coord_of_max]
@@ -919,7 +930,7 @@ denoise_input_matrix <- function(bed, coverage, gender, num_of_components) {
 	# Check if rsvd is installed; if not, install it from CRAN
 	if (!requireNamespace("rsvd", quietly = TRUE)) {
 	  message("Package 'rsvd' not found. Installing now...")
-	  install.packages("rsvd")
+	  install.packages("rsvd", repos = "https://cloud.r-project.org")
 	}
 
 	# Load the library
@@ -932,7 +943,7 @@ denoise_input_matrix <- function(bed, coverage, gender, num_of_components) {
 	female_cols <- which(gender == "F")
 
 	# Extract the chromosome column (already containing chrXP/chrYP)
-	chr_col <- bed$chr 
+	chr_col <- bed[,1]
 
 	# ---------------------------------------------------------
 	# 2. Define Genomic Partitions (Masks)
