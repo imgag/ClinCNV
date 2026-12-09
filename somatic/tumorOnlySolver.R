@@ -22,7 +22,9 @@ actual_minor_alleles = c()
 for (pur in purity) {
   for (major in major_allele_cn) {
     for (minor in minor_allele_cn) {
-      if (minor < major | (minor == major & (major > 1 | (major == 0 & pur < 0.8)))) {
+      # without BAF a high-purity homozygous deletion is confused with a heterozygous one,
+      # so (0,0) at purity >= 0.8 is only allowed when BAFs are given (removed per sample if no BAF file)
+      if (minor < major | (minor == major & (major > 1 | (major == 0 & (pur < 0.8 | !is.null(opt$bafFolder)))))) {
         if (minor == 0 & major > 4) next
         actual_major_allele = (1 - pur) + pur * major 
         actual_minor_allele = (1 - pur) + pur * minor 
@@ -240,7 +242,18 @@ for (sam_no in 1:ncol(coverage.normalised)) {
   local_actual_minor_alleles = actual_minor_alleles
   local_purities = purities
   
-  matrix_of_likeliks_for_purity = matrix(0, nrow=0, ncol=length(cn_states_tumor_only))
+  if (is.null(baf_file)) {
+    statesNotAllowedWithoutBAF = which(actual_major_alleles == 0 & actual_minor_alleles == 0 & purities >= 0.8)
+    if (length(statesNotAllowedWithoutBAF) > 0) {
+      local_cn_states_tumor_only = local_cn_states_tumor_only[-statesNotAllowedWithoutBAF]
+      local_actual_major_alleles = local_actual_major_alleles[-statesNotAllowedWithoutBAF]
+      local_actual_minor_alleles = local_actual_minor_alleles[-statesNotAllowedWithoutBAF]
+      local_purities = local_purities[-statesNotAllowedWithoutBAF]
+      globalMatrixOfLikeliks = globalMatrixOfLikeliks[,-statesNotAllowedWithoutBAF,drop=F]
+    }
+  }
+  
+  matrix_of_likeliks_for_purity = matrix(0, nrow=0, ncol=length(local_cn_states_tumor_only))
   
   iterations = 0
   iterations = iterations + 1
@@ -314,7 +327,11 @@ for (sam_no in 1:ncol(coverage.normalised)) {
         if (nrow(baf_from_chr) > 0) {
           
           major_allele = (1 - local_purities) * local_actual_major_alleles[initial_state] + local_purities * local_actual_major_alleles
-          minor_allele = (1 - local_purities) * local_actual_major_alleles[initial_state] + local_purities * local_actual_minor_alleles
+          minor_allele = (1 - local_purities) * local_actual_minor_alleles[initial_state] + local_purities * local_actual_minor_alleles
+          # no copies left (homozygous deletion at purity 1): BAF is uninformative, treat it as balanced
+          noCopiesLeft = which(major_allele + minor_allele == 0)
+          major_allele[noCopiesLeft] = 0.5
+          minor_allele[noCopiesLeft] = 0.5
           
           approximation_baf_expected_value = c(major_allele / (major_allele + minor_allele), minor_allele / (major_allele + minor_allele))
           
@@ -329,7 +346,7 @@ for (sam_no in 1:ncol(coverage.normalised)) {
             corrected_for_alignment = proportion_heterozygous * 2 * approximation_baf_expected_value
             corrected_for_alignment[which.min(corrected_for_alignment)] = 0.01
             corrected_for_alignment[which.max(corrected_for_alignment)] = 0.99
-            likeliks_from_baf[snv,] = dbinom(round(baf_from_chr[snv,6] * baf_from_chr[snv,5]), baf_from_chr[snv,6], proportion_heterozygous * 2 * approximation_baf_expected_value )
+            likeliks_from_baf[snv,] = dbinom(round(baf_from_chr[snv,6] * baf_from_chr[snv,5]), baf_from_chr[snv,6], corrected_for_alignment)
           }
           likeliks_from_baf[likeliks_from_baf < 10**-50] = 10**-50
           
@@ -530,7 +547,7 @@ for (sam_no in 1:ncol(coverage.normalised)) {
       coordsInBedOn = which(bedFileFiltered[,1] == found_CNVs_total[i,1] & as.numeric(bedFileFiltered[,2]) >= as.numeric(found_CNVs_total[i,2]) & as.numeric(bedFileFiltered[,3]) <= as.numeric(found_CNVs_total[i,3]))
       if (length(coordsInBedOn) > 0) {
         valueOfSample = median(coverage.normalised[coordsInBedOn,sam_no])
-        if (!chrom %in% c("chrX","chrY")) {
+        if (!found_CNVs_total[i,1] %in% c("chrX","chrY")) {
           valueOfOthers = apply(coverage.normalised[coordsInBedOn,-sam_no,drop=F],2,median)
         } else {
           valueOfOthers = apply(coverage.normalised[coordsInBedOn,which(genderOfSamples == genderOfSamples[sam_no]),drop=F],2,median)
@@ -543,7 +560,7 @@ for (sam_no in 1:ncol(coverage.normalised)) {
           coordsInBedOff = which(bedFileFilteredOfftarget[,1] == found_CNVs_total[i,1] & as.numeric(bedFileFilteredOfftarget[,2]) >= as.numeric(found_CNVs_total[i,2]) & as.numeric(bedFileFilteredOfftarget[,3]) <= as.numeric(found_CNVs_total[i,3]))
           if (length(coordsInBedOff) > 0) {
             valueOfSample = median(coverage.normalised.off[coordsInBedOff,sam_no_off])
-            if (!chrom %in% c("chrX","chrY")) {
+            if (!found_CNVs_total[i,1] %in% c("chrX","chrY")) {
               valueOfOthers = apply(coverage.normalised.off[coordsInBedOff,-sam_no,drop=F],2,median)
             } else {
               genderOfThisSample = genderOfSamples[which(names(genderOfSamples) == sample_name)]

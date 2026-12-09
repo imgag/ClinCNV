@@ -605,7 +605,7 @@ somaticCalling <- function(matrixOfLogFold) {
                     endOfCNV <- found_CNVs[q,3]
                     if (endOfCNV - startOfCNV > 3) { 
                       
-                      likeliksFoundCNVsVsPurities[q, (snd - 1) * m + m] = min(apply(toyMatrixOfLikeliks[(startOfCNV + 1):(endOfCNV - 1),which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd),drop=F], 2, sum)
+                      likeliksFoundCNVsVsPurities[q, (snd - 1) * length(uniqueLocalPurities) + m] = min(apply(toyMatrixOfLikeliks[(startOfCNV + 1):(endOfCNV - 1),which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd),drop=F], 2, sum)
                                                                               + penaltyForHigherCN * abs(copy_numbers_for_penalties[which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd)]))
                     }
                   }
@@ -738,7 +738,8 @@ somaticCalling <- function(matrixOfLogFold) {
           #hundredPercentPurity = which(uniqueLocalPurities == 1)
           resultBestCombination = 0
           minResult = 10**100
-          for (m in 2:maxNumOfClones) {
+          # purity 0 is not in uniqueLocalPurities, so a single tumor clone (m = 1) must be allowed
+          for (m in 1:maxNumOfClones) {
             print(paste("Investigating combinations of", m, "clones"))
             combinationsOfPurities <- combn(localPurityStates, m)
             #indicesOfPuritiesWithMax = apply(combinationsOfPurities, 2, function(x) {sum(which(x == hundredPercentPurity))})
@@ -753,7 +754,7 @@ somaticCalling <- function(matrixOfLogFold) {
                 uniqueLocalPurities[combinationsOfPurities[,q]], uniqueLocalPuritiesSecond)) > 0) {
                 whichToIncludeFromSecond <- which(uniqueLocalPuritiesSecond %in% uniqueLocalPurities[combinationsOfPurities[,q]])
                 for (sndPurity in whichToIncludeFromSecond) {
-                  positionsWithSpecifiedPurities = c(positionsWithSpecifiedPurities, (sndPurity - 1) * combinationsOfPurities[,q] + combinationsOfPurities[,q])
+                  positionsWithSpecifiedPurities = c(positionsWithSpecifiedPurities, (sndPurity - 1) * length(uniqueLocalPurities) + combinationsOfPurities[,q])
                 }
                 positionsWithSpecifiedPurities = unique(positionsWithSpecifiedPurities)
               }
