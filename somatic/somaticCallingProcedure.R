@@ -757,6 +757,9 @@ somaticCalling <- function(matrixOfLogFold) {
                 }
                 resultsForCombinations = resultsForCombinations + minimumsOfCNA
               }
+              # the main (largest) clone has to reach --minimumPurity: other combinations are skipped
+              mainCloneTooSmall = apply(puritiesOfCombinations, 2, max) < opt$minimumPurity / 100 - 10**-6
+              resultsForCombinations[mainCloneTooSmall] = Inf
               bestCombination = which.min(resultsForCombinations)
               if (minResult > resultsForCombinations[bestCombination]) {
                 resultBestCombination = combinationsBlock[,bestCombination]
