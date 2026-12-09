@@ -35,6 +35,7 @@ Developed by German Demidov together with Claude (an AI model by Anthropic), sta
 - Reads VCFs of any common caller: allele counts from `AD`, VarScan2 `RD`/`AD`, FreeBayes `RO`/`AO`, Strelka2 somatic tier-1 base counts, bcftools `ADF`/`ADR`/`DP4`, Platypus `NR`/`NV`, or `AF`/`VAF`/`FREQ` x `DP`; user-defined fields with `--ref-count-field`/`--alt-count-field`/`--vaf-field`/`--depth-field`. 1.x needed `DP`, `GT` and `AO` or `AF`.
 - New modes: `pair` (tumor-normal BAF files at the normal's heterozygous SNVs, tumor counts from a VCF, a multi-sample VCF or the BAM), `tumor-only` (BAF at a panel of common SNPs, from the BAM or a VCF), `build-panel` (common biallelic SNVs from a population sites VCF such as GATK's af-only-gnomad, optionally restricted to a BED). BAM/CRAM counting needs pysam.
 - Writes the final 6-column ClinCNV format (the 1.x output needed an `awk` step) and an IGV track `<sample>_baf.igv` for every BAF file. The 1.x call `baf_extractor.py in.vcf out.tsv minQual` still works.
+- `helper_scripts/build_snp_panels.sh` builds the hg19 and GRCh38 common-SNP panels for tumor-only in one command, streaming GATK's af-only-gnomad files.
 - Manual: [doc/baf_extraction.md](doc/baf_extraction.md); tests: `helper_scripts/test_baf_extractor.py`.
 
 ### Testing and documentation

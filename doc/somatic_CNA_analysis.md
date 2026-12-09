@@ -7,7 +7,7 @@
 
 What changed in version 2.0.0 for somatic calling (single-clone tumors, new `--minimumClone`, retuned clonal-structure defaults, about 10x faster calling) is listed in the [README](../README.md#whats-new-in-200) and in [CHANGELOG.md](../CHANGELOG.md).
 
-Same as for _germline_ samples `ClinCNV` utilize on-target and (optionally) off-target coverage (explanation can be found [there](https://www.cell.com/trends/genetics/fulltext/S0168-9525(13)00127-3 ), but also `ClinCNV` may use _B-allele frequencies_ (BAFs) in _somatic_ mode. In brief, a CNV event may lead to changes in allele balance of point mutations (SNVs). The typical strategy on how to use signals from SNVs is 1) calculate read depths of SNVs for reference allele and alternative allele in both normal and tumor samples, 2) sub-select SNVs that are likely to be heterozgyous in normal tissue (which allele balance is close to 0.5 - half of reads support one allele and half support the alternative), 3) measure the deviation of allele balance from normal to tumor. For example, if a sample has normally diploid region and it has a SNV with _C_ as reference and _T_ as alternative, we may expect 50% of reads, aligned to that position, to have _C_ in their sequence and 50% should have _T_ - thus we have something close to 0.5 as a B-allele frequency at this position (more accurately, allele balance _can be modelled_ with binomial distribution with probability of success close to 0.5). But if the region was duplicated (e.g. region containing _T_ was copied and we end up with 2 genomic regions containing _T_ and 1 genomic regions containing _C_ in each cell), we expect ~33% of reads containing _C_ and ~66% containing _T_. Signal from B-allele frequencies helps a lot in somatic diagnositcs, it can help to detect allele-specific copy number changes, only B-allele frequency change may indicate Loss of Heterozygosity events and it significantly improves the accuracy of somatic calling. So we highly recommend you to obtain BAF data from your samples, even if some additional efforts are required to prepare this data.
+Same as for _germline_ samples `ClinCNV` utilize on-target and (optionally) off-target coverage (explanation can be found [there](https://www.cell.com/trends/genetics/fulltext/S0168-9525(13)00127-3 ), but also `ClinCNV` may use _B-allele frequencies_ (BAFs) in _somatic_ mode. In brief, a CNV event may lead to changes in allele balance of point mutations (SNVs). The typical strategy on how to use signals from SNVs is 1) calculate read depths of SNVs for reference allele and alternative allele in both normal and tumor samples, 2) sub-select SNVs that are likely to be heterozgyous in normal tissue (which allele balance is close to 0.5 - half of reads support one allele and half support the alternative), 3) measure the deviation of allele balance from normal to tumor. For example, if a sample has normally diploid region and it has a SNV with _C_ as reference and _T_ as alternative, we may expect 50% of reads, aligned to that position, to have _C_ in their sequence and 50% should have _T_ - thus we have something close to 0.5 as a B-allele frequency at this position (more accurately, allele balance _can be modelled_ with binomial distribution with probability of success close to 0.5). But if the region was duplicated (e.g. region containing _T_ was copied and we end up with 2 genomic regions containing _T_ and 1 genomic regions containing _C_ in each cell), we expect ~33% of reads containing _C_ and ~66% containing _T_. Signal from B-allele frequencies helps a lot in somatic diagnositcs, it can help to detect allele-specific copy number changes, only B-allele frequency change may indicate Loss of Heterozygosity events and it significantly improves the accuracy of somatic calling. So we highly recommend you to obtain BAF data from your samples. `helper_scripts/baf_extractor.py` makes the BAF files from the VCFs of any common variant caller (or the BAMs), see [baf_extraction.md](baf_extraction.md).
 
 ## Targeted sequencing
 
@@ -30,7 +30,9 @@ The folder `somatic` will be created and results for each samples pair will be p
 `--lengthS 4`
 
 6. Including B-allele frequencies. Files with BAFs need to be located into same folder `/example/BAFs` (tumor and normal mixed, no need to keep a special directory structure):
-`--bafFolder /example/BAFs`. Due to different issues not all the samples may have BAF file, but you need to be sure that **at least one pair of tumor/normal samples has its BAF track** in the corresponding folder.
+`--bafFolder /example/BAFs`. Due to different issues not all the samples may have BAF file, but you need to be sure that **at least one pair of tumor/normal samples has its BAF track** in the corresponding folder. Make the files of a pair with
+`python3 helper_scripts/baf_extractor.py pair --normal-vcf Normal1.vcf.gz --tumor-bam Tumor1.bam --normal-out /example/BAFs/Normal1.tsv --tumor-out /example/BAFs/Tumor1.tsv`
+(the tumor can also come from a VCF, see [baf_extraction.md](baf_extraction.md#tumor-normal)).
 
 7. Speeding up the cohort-wide steps (normalisation, parameter estimation) by using several cores:
 `--numberOfThreads 4`
@@ -69,7 +71,17 @@ The same, but step 3 has to be skipped (genomes have no off-target reads). Somat
 
 Without a matched normal, `ClinCNV` compares each tumor with a background of normal samples sequenced the same way. Use 20 or more normals, and use BAF files and off-target coverage whenever you have them: without a matched normal, purity, clonality and LOH calls rely heavily on them.
 
-Put the tumors and the background normals into the same coverage tables (`--normal`, and `--normalOfftarget` for off-target), and the BAF files of the tumors into `--bafFolder`:
+Put the tumors and the background normals into the same coverage tables (`--normal`, and `--normalOfftarget` for off-target), and the BAF files of the tumors into `--bafFolder`.
+
+Without a normal, the BAF of a tumor is measured at a panel of common germline SNPs (population allele frequency >= 0.01). Build the panel once with `helper_scripts/build_snp_panels.sh`, which streams GATK's af-only-gnomad sites VCFs (gnomAD allele frequencies) for hg19 and GRCh38, then make a BAF file for each tumor from its BAM (a tumor VCF works too, but has only the sites the caller reported):
+
+```
+helper_scripts/build_snp_panels.sh panels    # once: panels/common_snps_af0.01_hg19.tsv.gz and ..._GRCh38.tsv.gz
+python3 helper_scripts/baf_extractor.py tumor-only --panel panels/common_snps_af0.01_GRCh38.tsv.gz \
+    --bed bedFile.bed --tumor-bam Tumor1.bam --out /example/BAFs/Tumor1.tsv
+```
+
+Details and other panel sources: [baf_extraction.md](baf_extraction.md#tumor-only). Then call:
 
 ```
 Rscript clinCNV.R --onlyTumor --normal normals_and_tumors.cov --bed bedFile.bed \

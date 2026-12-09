@@ -72,7 +72,7 @@ The fixes behind these numbers:
 
 - **Germline CNVs** in panels, exomes and genomes, from on-target coverage and, optionally, off-target coverage. Polymorphic CNVs (`--polymorphicCalling`) and mosaic CNVs (`--mosaicism`) are separate modes.
 - **Somatic CNAs in tumor-normal pairs**, from coverage and B-allele frequencies (BAF), with allele-specific copy numbers, LOH, purity and up to several subclones. A second round of CNAs inside an earlier one can be modelled.
-- **Somatic CNAs in tumor-only samples** (`--onlyTumor`) against a background of normal samples, best with BAF files and off-target coverage.
+- **Somatic CNAs in tumor-only samples** (`--onlyTumor`) against a background of normal samples, best with BAF files (measured at a panel of common SNPs) and off-target coverage.
 - **Trios**: joint calling of a child and the parents (`--triosFile`), which gives consistent calls across the family.
 
 Supported references are `hg19` (default) and `hg38` (**use `--hg38`**). For another diploid organism replace `cytobands.txt` with the cytobands of its genome.
@@ -81,7 +81,7 @@ Some practical limits:
 
 - Analyse samples sequenced with the same enrichment kit and roughly the same depth together. 1x and 30x genomes, or two different panels, belong in separate runs.
 - Very small panels (tens of genes) do not work. Panels with hundreds of regions work, but GC correction is less accurate for them.
-- For somatic calling, use BAF files whenever you can: they make purity, clonality and LOH calls much more reliable.
+- For somatic calling, use BAF files whenever you can: they make purity, clonality and LOH calls much more reliable. Make them with [helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py) ([how](doc/baf_extraction.md)).
 
 ## Installation
 
@@ -125,7 +125,14 @@ Germline:
 Rscript clinCNV.R --normal normal.cov --bed annotated.bed --out outputFolder --folderWithScript $PWD --numberOfThreads 4
 ```
 
-Tumor-normal pairs, with BAF files and off-target coverage:
+Tumor-normal pairs, with BAF files and off-target coverage. Make the BAF files of each pair first (see [Preparing the input files](#preparing-the-input-files)):
+
+```
+python3 helper_scripts/baf_extractor.py pair --normal-vcf Normal1.vcf.gz --tumor-bam Tumor1.bam \
+    --normal-out /path/to/bafs/Normal1.tsv --tumor-out /path/to/bafs/Tumor1.tsv
+```
+
+then
 
 ```
 Rscript clinCNV.R --normal normal.cov --tumor tumor.cov --pair pairs.txt --bed annotated.bed \
@@ -133,7 +140,15 @@ Rscript clinCNV.R --normal normal.cov --tumor tumor.cov --pair pairs.txt --bed a
   --bafFolder /path/to/bafs --out outputFolder --folderWithScript $PWD
 ```
 
-Tumor-only (put the tumors and 20 or more normal samples into the same `--normal` table):
+Tumor-only (put the tumors and 20 or more normal samples into the same `--normal` table). The tumor BAF files are measured at a panel of common SNPs; build the panel once (see [Preparing the input files](#preparing-the-input-files)):
+
+```
+helper_scripts/build_snp_panels.sh panels    # hg19 and GRCh38, AF >= 0.01, ~10 min
+python3 helper_scripts/baf_extractor.py tumor-only --panel panels/common_snps_af0.01_GRCh38.tsv.gz \
+    --bed annotated.bed --tumor-bam Tumor1.bam --out /path/to/bafs/Tumor1.tsv
+```
+
+then
 
 ```
 Rscript clinCNV.R --onlyTumor --normal normals_and_tumors.cov --bed annotated.bed \
@@ -196,7 +211,7 @@ chrI[char] \t start[int] \t end[int] \t id[char, e.g. chr_pos] \t altAlleleFrequ
 chr1    2488153 2488153 chr1_2488153    0.4913  289
 ```
 
-Name each file after its sample (`TumorSample1.tsv`) and put tumor and normal files into one folder for `--bafFolder`. Samples without a BAF file are called from coverage only. ClinCNV writes its BAF plots and tracks into a `results` subfolder of that folder, so give every parallel ClinCNV process its own copy of it.
+[helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py) writes these files from VCFs or BAMs, see [Preparing the input files](#preparing-the-input-files). Name each file after its sample (`TumorSample1.tsv`) and put tumor and normal files into one folder for `--bafFolder`. Samples without a BAF file are called from coverage only. ClinCNV writes its BAF plots and tracks into a `results` subfolder of that folder, so give every parallel ClinCNV process its own copy of it.
 
 ### Pairs file (tumor-normal)
 
@@ -257,10 +272,19 @@ samtools bedcov $bed -Q 3 $bam > $sampleName.cov
 # tumor-normal: BAF of both at the normal's heterozygous SNVs
 python3 helper_scripts/baf_extractor.py pair --normal-vcf $normal.vcf.gz --tumor-bam $tumor.bam \
     --normal-out bafs/$normal.tsv --tumor-out bafs/$tumor.tsv
-# tumor-only: BAF at a panel of common SNPs (build it once per build and target set)
-python3 helper_scripts/baf_extractor.py build-panel --vcf af-only-gnomad.hg38.vcf.gz --bed $bed --min-af 0.01 --out common_snps.tsv.gz
-python3 helper_scripts/baf_extractor.py tumor-only --panel common_snps.tsv.gz --tumor-bam $tumor.bam --out bafs/$tumor.tsv
+# tumor-only: BAF of the tumor at a panel of common SNPs
+python3 helper_scripts/baf_extractor.py tumor-only --panel panels/common_snps_af0.01_GRCh38.tsv.gz --bed $bed \
+    --tumor-bam $tumor.bam --out bafs/$tumor.tsv
 ```
+
+**Common SNP panel for tumor-only.** Build it once. [helper_scripts/build_snp_panels.sh](helper_scripts/build_snp_panels.sh) downloads (streams, nothing large is stored) GATK's af-only-gnomad sites VCFs, which hold the gnomAD allele frequencies for both builds, and keeps biallelic SNVs with population AF >= 0.01 on chr1-22 and X:
+
+```
+helper_scripts/build_snp_panels.sh panels                   # genome-wide, ~70 MB per build
+helper_scripts/build_snp_panels.sh panels 0.01 hg19.bed hg38.bed   # only your targets
+```
+
+It writes `panels/common_snps_af0.01_hg19.tsv.gz` and `panels/common_snps_af0.01_GRCh38.tsv.gz`. A genome-wide panel works for every target set with `tumor-only --bed`. The sources and other options are in [doc/baf_extraction.md](doc/baf_extraction.md#building-the-panels).
 
 ## Full list of parameters
 
@@ -277,7 +301,7 @@ Defaults are in brackets. `Rscript clinCNV.R --help` prints the same list.
 | `--bedOfftarget` | GC-annotated off-target `.bed` file. |
 | `--pair` | Pairs file, `tumor,normal` per line [`pairs.txt`]. |
 | `--triosFile` | Trios file, `child,mother,father` per line. Switches to trio mode. |
-| `--bafFolder` | Folder with BAF `.tsv` files of tumors and normals. |
+| `--bafFolder` | Folder with BAF `.tsv` files of tumors and normals, made with `helper_scripts/baf_extractor.py`. |
 | `--out` | Output folder [`./result/`]. |
 | `--colNum` | Column of the `.cov` files where the samples start [4]. |
 | `--folderWithScript` | Folder with `clinCNV.R` [current folder]. |
