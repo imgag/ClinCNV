@@ -182,7 +182,7 @@ form_matrix_of_likeliks_one_sample <- function(i, vector_of_values, sds, cn_stat
   sdsRecycled = rep_len(as.vector(sds), numberOfRows)
   if (Rcpp_global) {
     # compiled version of the lines below (generalHelpers.R), identical values
-    return(likelihoodMatrixFromTable(as.numeric(valuesRecycled), as.numeric(sdsRecycled), as.numeric(vector_of_states), vect_of_t_likeliks, 10^-100))
+    return(likelihoodMatrixFromTable(as.numeric(valuesRecycled), as.numeric(sdsRecycled), as.numeric(sdsRecycled), -Inf, as.numeric(vector_of_states), vect_of_t_likeliks, 10^-100, 1))
   }
   value = return_likelik((valuesRecycled - rep(vector_of_states, each=numberOfRows)) / (sdsRecycled ) ) / (sdsRecycled ) + 10^-100
   matrix_of_BFs = -2 * log(value)

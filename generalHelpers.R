@@ -468,7 +468,12 @@ find_one_CNV <- function(j, k, main_state, threshold, matrix_of_likeliks_local, 
   # One Kadane scan per copy-number state takes microseconds, so this runs sequentially:
   # sending matrix_of_BFs to cluster workers (as the former foreach %dopar% did on every
   # call) cost far more than the computation itself.
-  detectedCNVs = t(vapply(sequence_for_iteration, function(i) {as.numeric(maxSubArraySum(matrix_of_BFs[,i]))}, numeric(3)))
+  if (Rcpp_global & is.double(matrix_of_BFs) & length(sequence_for_iteration) > 0) {
+    # all states in one C++ call, same results as the line below
+    detectedCNVs = maxSubArraySumColumns(matrix_of_BFs, as.integer(sequence_for_iteration))
+  } else {
+    detectedCNVs = t(vapply(sequence_for_iteration, function(i) {as.numeric(maxSubArraySum(matrix_of_BFs[,i]))}, numeric(3)))
+  }
   detectedCNVs = matrix(detectedCNVs, ncol=3)
   resultCNV = detectedCNVs[which.max(detectedCNVs[,1]),]
 
@@ -951,25 +956,43 @@ NumericVector maxSubArraySum(NumericVector x) {
               return out;
 }
 
-// Somatic likelihood matrix (see form_matrix_of_likeliks_one_sample in somatic/helpersSomatic.R):
-// out(i, l) = -2 * log(table[round(abs((values[i] - states[l]) / sds[i] * 1000)) + 1] / sds[i] + addedConstant),
-// index capped at length(table) - 1, NA where the index is NaN. Same operations as the R code.
+// Likelihood matrix from a tabulated density, as form_matrix_of_likeliks_one_sample computes it in R
+// (somatic/helpersSomatic.R with indexOffset = 1, germline/helpersGermline.R with indexOffset = 0):
+// index = round(abs((values[i] - states[l]) / sd * 1000)) + indexOffset, at least 1, at most length(table) - 1
+// (return_likelik), out(i, l) = -2 * log(table[index] / sd + addedConstant); NA where the index is NaN.
+// sd is sdsLowStates[i] for states below lowStateLimit, sds[i] otherwise. Same operations as the R code.
 // [[Rcpp::export]]
-NumericMatrix likelihoodMatrixFromTable(NumericVector values, NumericVector sds, NumericVector states, NumericVector table, double addedConstant) {
+NumericMatrix likelihoodMatrixFromTable(NumericVector values, NumericVector sds, NumericVector sdsLowStates, double lowStateLimit,
+                                        NumericVector states, NumericVector table, double addedConstant, double indexOffset) {
   R_xlen_t n = values.size();
   R_xlen_t numberOfStates = states.size();
   double lastIndex = table.size() - 1;
   NumericMatrix out(n, numberOfStates);
   for (R_xlen_t l = 0; l < numberOfStates; ++l) {
+    NumericVector sdsOfState = (states[l] < lowStateLimit) ? sdsLowStates : sds;
     for (R_xlen_t i = 0; i < n; ++i) {
-      double index = std::nearbyint(std::fabs((values[i] - states[l]) / sds[i] * 1000)) + 1;
+      double index = std::nearbyint(std::fabs((values[i] - states[l]) / sdsOfState[i] * 1000)) + indexOffset;
       if (ISNAN(index)) {
         out(i, l) = NA_REAL;
         continue;
       }
+      if (index < 1) index = 1;
       if (index > lastIndex) index = lastIndex;
-      out(i, l) = -2 * std::log(table[(R_xlen_t) index - 1] / sds[i] + addedConstant);
+      out(i, l) = -2 * std::log(table[(R_xlen_t) index - 1] / sdsOfState[i] + addedConstant);
     }
+  }
+  return out;
+}
+
+// maxSubArraySum (above) for the given columns (1-based) of a matrix: row r is maxSubArraySum(x[, columns[r]])
+// [[Rcpp::export]]
+NumericMatrix maxSubArraySumColumns(NumericMatrix x, IntegerVector columns) {
+  NumericMatrix out(columns.size(), 3);
+  for (R_xlen_t r = 0; r < columns.size(); ++r) {
+    NumericVector result = maxSubArraySum(x(_, columns[r] - 1));
+    out(r, 0) = result[0];
+    out(r, 1) = result[1];
+    out(r, 2) = result[2];
   }
   return out;
 }', env = environment())

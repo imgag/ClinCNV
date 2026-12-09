@@ -50,6 +50,13 @@ form_matrix_of_likeliks_one_sample <- function(i, j, k, sds, resid, vectorOfCNst
   
   homozygousDelSD = 0.5 / 10
   
+  if (Rcpp_global & length(vector_of_values) > 0 & length(vector_of_values) == length(sds) & length(vectorOfCNstates) > 0) {
+    # compiled version (generalHelpers.R) of the per-state computation below, identical values
+    # states below 0.5 use sds raised to at least homozygousDelSD
+    sdsFloored = sds
+    sdsFloored[which(sdsFloored < homozygousDelSD)] = homozygousDelSD
+    return(likelihoodMatrixFromTable(as.numeric(vector_of_values), as.numeric(sds), as.numeric(sdsFloored), 0.5, as.numeric(vectorOfCNstates), vect_of_norm_likeliks, 10^-100, 0))
+  }
   sdsTmp = sds
   matrix_of_BFs = sapply(1:ncol(matrix_of_BFs), function(l) {
     sds = sdsTmp
