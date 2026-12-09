@@ -30,8 +30,10 @@ The folder `somatic` will be created and results for each samples pair will be p
 7. Speeding up the tool by using several cores (only some parts of the pipeline are parallelised):
 `--numberOfThreads 4`
 
-8. In case if you have prior knowledge on number of clones in your tumor and the clonal inference of `ClinCNV` was not accurate you can specify the penalty for additional clones (less penalty = more clones but up to 5, default penalty is 300):
-`--clonePenalty 500`
+8. In case if you have prior knowledge on number of clones in your tumor and the clonal inference of `ClinCNV` was not accurate you can specify the penalty for additional clones (less penalty = more clones but up to 5, default penalty is 100; it was 300 before December 2026):
+`--clonePenalty 300`
+
+Two more penalties shape the clonal structure: `--penaltyHigherCopy` (default 1, per CNA and per extra copy above 3) and `--penaltyHigherCopyOneSegment` (default 0.003, per region and per extra copy above 3). Smaller values allow higher copy numbers at lower cancer cell fractions. The old misspelled flags `--pnealtyHigherCopy` and `--pnealtyHigherCopyOneSegment` still work. The defaults were tuned on simulated data (see `doc/benchmark/`); noisier real data may need a higher `--clonePenalty`.
 
 9. Variants' QC filtering. This parameter may have 2 values: 0, 1 or 2. 0 means that no QC filtering of variants is performed. 1 means that QC filtering is performed only at the first step of the algorithm (clonal structure inference). 2 means that even final calls will be QC filtered. It is recommended to set it equal to 2 for WES and to 1 for gene panel sequencing.
 `--filterStep 0`

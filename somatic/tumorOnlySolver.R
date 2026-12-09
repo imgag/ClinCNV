@@ -459,9 +459,9 @@ for (sam_no in 1:ncol(coverage.normalised)) {
         copy_numbers_for_penalties = 3 - (local_actual_major_alleles + local_actual_minor_alleles)
         copy_numbers_for_penalties[which(copy_numbers_for_penalties > 0)] = 0
         # same as sweep(toyMatrixOfLikeliks, 2, ..., FUN="+")
-        toyMatrixOfLikeliks = toyMatrixOfLikeliks + rep(abs(copy_numbers_for_penalties) * opt$pnealtyHigherCopyOneSegment, each=nrow(toyMatrixOfLikeliks))
+        toyMatrixOfLikeliks = toyMatrixOfLikeliks + rep(abs(copy_numbers_for_penalties) * opt$penaltyHigherCopyOneSegment, each=nrow(toyMatrixOfLikeliks))
         
-        penaltyForHigherCN = opt$pnealtyHigherCopy
+        penaltyForHigherCN = opt$penaltyHigherCopy
         copy_numbers_for_penalties = 3 - (local_actual_major_alleles + local_actual_minor_alleles)
         copy_numbers_for_penalties[which(copy_numbers_for_penalties > 0)] = 0
         penalties = penaltyForHigherCN * abs(copy_numbers_for_penalties)
