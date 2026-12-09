@@ -72,7 +72,7 @@ The fixes behind these numbers:
 
 - **Germline CNVs** in panels, exomes and genomes, from on-target coverage and, optionally, off-target coverage. Polymorphic CNVs (`--polymorphicCalling`) and mosaic CNVs (`--mosaicism`) are separate modes.
 - **Somatic CNAs in tumor-normal pairs**, from coverage and B-allele frequencies (BAF), with allele-specific copy numbers, LOH, purity and up to several subclones. A second round of CNAs inside an earlier one can be modelled.
-- **Somatic CNAs in tumor-only samples** (`--onlyTumor`) against a background of normal samples, best with BAF files (measured at a panel of common SNPs) and off-target coverage.
+- **Somatic CNAs in tumor-only samples** (`--onlyTumor`) against a background of normal samples or of other tumors, best with BAF files (measured at a panel of common SNPs) and off-target coverage.
 - **Trios**: joint calling of a child and the parents (`--triosFile`), which gives consistent calls across the family.
 
 Supported references are `hg19` (default) and `hg38` (**use `--hg38`**). For another diploid organism replace `cytobands.txt` with the cytobands of its genome.
@@ -140,7 +140,7 @@ Rscript clinCNV.R --normal normal.cov --tumor tumor.cov --pair pairs.txt --bed a
   --bafFolder /path/to/bafs --out outputFolder --folderWithScript $PWD
 ```
 
-Tumor-only (put the tumors and 20 or more normal samples into the same `--normal` table). The tumor BAF files are measured at a panel of common SNPs; build the panel once (see [Preparing the input files](#preparing-the-input-files)):
+Tumor-only (put the tumors and the background samples into the same `--normal` table). The background can be 20 or more normals, or just a cohort of tumors (20 or more) as long as their CNAs are not recurrent and frequent at the same positions: the robust estimators inside ClinCNV take care of the rest. The tumor BAF files are measured at a panel of common SNPs; build the panel once (see [Preparing the input files](#preparing-the-input-files)):
 
 ```
 helper_scripts/build_snp_panels.sh panels    # hg19 and GRCh38, AF >= 0.01, ~10 min

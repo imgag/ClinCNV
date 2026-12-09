@@ -3,7 +3,7 @@
 `ClinCNV` calls somatic CNAs in two settings:
 
 * **tumor-normal**: every tumor has a matched normal sample from the same patient (several tumors may share one normal). This is the most accurate mode and most of this document is about it.
-* **tumor-only** (`--onlyTumor`): tumors without a matched normal, compared with a background of normal samples. See [Tumor-only calling](#tumor-only-calling) below.
+* **tumor-only** (`--onlyTumor`): tumors without a matched normal, compared with a background of normal samples or of other tumors. See [Tumor-only calling](#tumor-only-calling) below.
 
 What changed in version 2.0.0 for somatic calling (single-clone tumors, new `--minimumClone`, retuned clonal-structure defaults, about 10x faster calling) is listed in the [README](../README.md#whats-new-in-200) and in [CHANGELOG.md](../CHANGELOG.md).
 
@@ -69,9 +69,11 @@ The same, but step 3 has to be skipped (genomes have no off-target reads). Somat
 
 ## Tumor-only calling
 
-Without a matched normal, `ClinCNV` compares each tumor with a background of normal samples sequenced the same way. Use 20 or more normals, and use BAF files and off-target coverage whenever you have them: without a matched normal, purity, clonality and LOH calls rely heavily on them.
+Without a matched normal, `ClinCNV` compares each tumor with a background of samples sequenced the same way. Use 20 or more background samples, and use BAF files and off-target coverage whenever you have them: without a matched normal, purity, clonality and LOH calls rely heavily on them.
 
-Put the tumors and the background normals into the same coverage tables (`--normal`, and `--normalOfftarget` for off-target), and the BAF files of the tumors into `--bafFolder`.
+The background does not have to be normals. A cohort of tumors works as its own background (no normals at all), as long as their CNAs are not recurrent and frequent: if the same region is gained or lost in a large part of the cohort, the background median shifts there and that CNA is missed or called with the wrong copy number. Scattered CNAs, each in a few tumors, are handled by the robust estimators (medians and robust scale estimates per region and per sample). Tumor types with very frequent arm-level events (for example +7/-10 in glioblastoma) are better called against normals, or against a cohort that mixes several tumor types.
+
+Put the tumors and the background samples into the same coverage tables (`--normal`, and `--normalOfftarget` for off-target), and the BAF files of the tumors into `--bafFolder`.
 
 Without a normal, the BAF of a tumor is measured at a panel of common germline SNPs (population allele frequency >= 0.01). Build the panel once with `helper_scripts/build_snp_panels.sh`, which streams GATK's af-only-gnomad sites VCFs (gnomAD allele frequencies) for hg19 and GRCh38, then make a BAF file for each tumor from its BAM (a tumor VCF works too, but has only the sites the caller reported):
 

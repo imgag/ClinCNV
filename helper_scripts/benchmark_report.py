@@ -194,29 +194,32 @@ def count_by_type(rows):
     return by_type
 
 
-def tumor_only_section(L, rows, to_rows, label, out):
-    """Tumor-normal vs. tumor-only calls of the same tumors."""
-    tn, to = "tumor-normal", "tumor-only"
+def tumor_only_section(L, rows, to_runs, label, out):
+    """Tumor-normal vs. tumor-only calls of the same tumors. to_runs: [(label, rows)]."""
+    tn = "tumor-normal"
+    runs = [(tn, rows)] + to_runs
     L.append("## Tumor-only vs. tumor-normal (%s, same tumors)\n" % label)
-    L.append("The %d tumors called once against their matched normal and once with `--onlyTumor`, with all "
-             "%d normals as the background (the tumors' own normals among them), tumor BAFs only. Tumor-only "
-             "calls also contain the germline CNVs at Purity 1; targets in true germline CNVs are left out "
-             "of the target counts, and the inferred clones are the distinct Purity values below 1 among "
-             "the calls (tumor-only writes no clone list).\n" % (len(to_rows), len(rows)))
-    L.append("| metric | %s | %s |\n|---|---|---|" % (tn, to))
-    od = dict(summary_metrics(to_rows))
-    for k, v in summary_metrics(rows):
-        L.append("| %s | %s | %s |" % (k, v, od.get(k, "-")))
+    L.append("The %d tumors called against their matched normal and with `--onlyTumor`, tumor BAFs only. "
+             "Tumor-only calls also contain the germline CNVs at Purity 1; targets in true germline CNVs are "
+             "left out of the tumor-only target counts, and the inferred clones are the distinct Purity values "
+             "below 1 among the calls (tumor-only writes no clone list).\n" % len(rows))
+    L.append("| metric | " + " | ".join(l for l, _ in runs) + " |\n" + "|---" * (len(runs) + 1) + "|")
+    sums = [dict(summary_metrics(rr)) for _, rr in runs]
+    for k, _ in summary_metrics(rows):
+        L.append("| %s | " % k + " | ".join(d.get(k, "-") for d in sums) + " |")
     L.append("")
-    plot_comparison(rows, to_rows, tn, to, os.path.join(out, "comparison_tumor_only.png"))
-    L.append("![tumor-only vs tumor-normal](comparison_tumor_only.png)\n")
-    L.append("Every true clone vs. the nearest inferred clonality, left: %s, right: %s (as above).\n" % (tn, to))
-    a, b = count_by_type(rows), count_by_type(to_rows)
-    L.append("| type (major/minor) | found (%s) | CN correct | found (%s) | CN correct |\n|---|---|---|---|---|" % (tn, to))
-    for k in sorted(a):
-        L.append("| %s | %d / %d | %d | %d / %d | %d |" % (k, a[k][0], a[k][1], a[k][2], b[k][0], b[k][1], b[k][2]))
+    for i, (lab, rr) in enumerate(to_runs):
+        fn = "comparison_tumor_only%s.png" % ("" if i == 0 else "_%d" % (i + 1))
+        plot_comparison(rows, rr, tn, lab, os.path.join(out, fn))
+        L.append("![%s](%s)\n" % (lab, fn))
+    L.append("Every true clone vs. the nearest inferred clonality, %s on the left (as above).\n" % tn)
+    counts = [count_by_type(rr) for _, rr in runs]
+    L.append("| type (major/minor) | " + " | ".join("found / CN correct (%s)" % l for l, _ in runs) + " |\n"
+             + "|---" * (len(runs) + 1) + "|")
+    for k in sorted(counts[0]):
+        L.append("| %s | " % k + " | ".join("%d / %d, %d" % (c[k][0], c[k][1], c[k][2]) for c in counts) + " |")
     L.append("")
-    for rr, lab in ((rows, tn), (to_rows, to)):
+    for lab, rr in runs:
         nc = defaultdict(int)
         for r in rr:
             nc[(len(r["true_f"]), len(r["inferred"]))] += 1
@@ -227,15 +230,16 @@ def tumor_only_section(L, rows, to_rows, label, out):
         for i in range(1, maxc + 1):
             L.append("| %d | " % i + " | ".join(str(nc.get((i, j), 0)) for j in range(0, maxc + 1)) + " |")
         L.append("")
-    tob = {r["name"]: r for r in to_rows}
-    L.append("| sample | true clones | %s clones | %s clones | sens / prec %s | sens / prec %s |\n"
-             "|---|---|---|---|---|---|" % (tn, to, tn, to))
+    by = [{r["name"]: r for r in rr} for _, rr in runs]
+    L.append("| sample | true clones | " + " | ".join("clones / sens / prec (%s)" % l for l, _ in runs) + " |\n"
+             + "|---" * (len(runs) + 2) + "|")
     for r in sorted(rows, key=lambda r: r["name"]):
-        o = tob.get(r["name"])
-        L.append("| %s | %s | %s | %s | %.3f / %.3f | %s |" % (
-            r["name"], ", ".join("%.3f" % f for f in r["true_f"]), ", ".join("%.3g" % f for f in r["inferred"]),
-            (", ".join("%.3g" % f for f in o["inferred"]) or "none") if o else "-", r["sens"], r["prec"],
-            "%.3f / %.3f" % (o["sens"], o["prec"]) if o else "-"))
+        cells = []
+        for b in by:
+            o = b.get(r["name"])
+            cells.append("%s / %.3f / %.3f" % (", ".join("%.3g" % f for f in o["inferred"]) or "none", o["sens"], o["prec"])
+                         if o else "-")
+        L.append("| %s | %s | " % (r["name"], ", ".join("%.3f" % f for f in r["true_f"])) + " | ".join(cells) + " |")
     L.append("")
 
 
@@ -401,13 +405,17 @@ def main():
     ap.add_argument("--baseline", help="ClinCNV --out folder of another version on the same data, for a comparison table")
     ap.add_argument("--baseline-label", default="baseline")
     ap.add_argument("--label", default="this version")
-    ap.add_argument("--tumor-only", help="ClinCNV --out folder of a --onlyTumor run on the same tumors, "
-                    "for a tumor-only vs. tumor-normal section")
+    ap.add_argument("--tumor-only", action="append", default=[], metavar="RES[=LABEL]",
+                    help="ClinCNV --out folder of a --onlyTumor run on the same tumors, for a tumor-only vs. "
+                    "tumor-normal section; can be given several times")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     bed, rows = analyse(args.sim, args.res)
     base_rows = analyse(args.sim, args.baseline)[1] if args.baseline else None
-    to_rows = analyse(args.sim, args.tumor_only, "tumor_only")[1] if args.tumor_only else None
+    to_runs = []
+    for spec in args.tumor_only:
+        res, _, lab = spec.partition("=")
+        to_runs.append((lab or "tumor-only", analyse(args.sim, res, "tumor_only")[1]))
     genome = Genome(bed)
 
     plot_purity(rows, os.path.join(args.out, "purity.png"))
@@ -471,8 +479,8 @@ def main():
             L.append("| %s | %s |" % (k, v))
         L.append("")
 
-    if to_rows is not None:
-        tumor_only_section(L, rows, to_rows, args.label, args.out)
+    if to_runs:
+        tumor_only_section(L, rows, to_runs, args.label, args.out)
 
     if args.notes:
         L.append(open(args.notes).read().rstrip() + "\n")
