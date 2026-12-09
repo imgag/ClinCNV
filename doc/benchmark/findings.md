@@ -22,6 +22,10 @@ Run on 2026-12-09. **Current version**: master after PR #9 plus this change, wit
 
 A true clone counts as found within 0.05 of an inferred clonality; since this run the clone structure also has to have the right number of clones, otherwise the earliest version's duplicate clones (0.725 next to 0.7) counted as right. For the current version the number is the same either way (31).
 
+### Tumor-only vs. tumor-normal
+
+Same 40 tumors, current version, `--onlyTumor` with the 40 normals as the background (input: `normal.cov` and `tumor.cov` pasted side by side, tumor BAF files only; one process, ~8 min). Tumor-only is as good as or better than tumor-normal on every metric except per-CNA clonality (MAE 0.031 vs. 0.020): 33 vs. 31 samples with the right clone structure, 67 vs. 63 true clones found, TN24's 0.23 subclone found (sensitivity 0.72 -> 0.99), and TN13's spurious 0.15 clone gone. Don't read this as tumor-only being the better mode on real data: the simulation has no pair-specific artefacts (batch, GC or library effects shared by a tumor and its normal) that a matched normal cancels, so here a single matched normal only adds its own Poisson noise, while tumor-only compares against the median of 40 normals. Also, the tumor's own normal is in the background, and targets in germline CNVs are left out of the tumor-only counts. What the comparison does show is that tumor-only mode works end to end on these tumors and recovers the clone structure as well as tumor-normal.
+
 ### Tuning of the clonal-structure penalties
 
 The clone choice depends only on the per-CNA likelihoods from the first pass plus `--clonePenalty`. That made it possible to sweep `--clonePenalty` offline for every run of a 3 x 3 grid of `--penaltyHigherCopy` (0.3, 1, 3) x `--penaltyHigherCopyOneSegment` (0.003, 0.01, 0.03). Samples with the right clone structure, out of 40:
