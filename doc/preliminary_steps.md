@@ -27,7 +27,7 @@ Depending on your goal, you may want to extract:
 
 * B-allele frequency files (for **somatic** framework)
 
-* text files with comma separated sample IDs where each line contains IDs of mother, father, kid _(order is important)_ for **trio** framework
+* text files with comma separated sample IDs where each line contains IDs of child, mother, father _(order is important)_ for **trio** framework
 
 * text files with comma separated sample IDs where each line contains IDs of tumor and normal samples _(order is important)_ for **somatic** framework
 

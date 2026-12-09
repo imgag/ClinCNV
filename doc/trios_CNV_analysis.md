@@ -6,22 +6,22 @@ So here is the pipeline which is pretty similar to germline one.
 
 ## Pipeline for trios calling
 
-1. Simple analysis, having only on-target coverage from the cohort of samples (generation of such files described in the documentation):
+1. Simple analysis, having only on-target coverage from the cohort of samples (generation of such files described in the documentation). `trios.txt` has one trio per line, sample names separated by commas in the order child, mother, father:
 `Rscript clinCNV.R --normal normal.cov --bed bedFile.bed --triosFile trios.txt`
 
 2. Specifying output folder **(here and until the end of the numbered list instruction you should add the line to the line you got on the previous step)**:
-`--out /your/folder`. Folder `normal` will be created in your output folders, results will be put into subfolders, one sample per subfolder.
+`--out /your/folder`. Folder `trios` will be created in your output folder, results will be put into subfolders, one trio per subfolder.
 
 3. Adding offtarget coverages (does not increase _Sensitivity_ a lot since germline CNVs are rarely as long as off-target window, but improves _Specificity_ efficiently removing CNVs formed by probes standing far away from each other, off-target coverage has to be extracted for *sufficiently large number of samples*, but not necessarily for all the samples from `normal.cov` file):
 `--normalOfftarget normalOff.cov --bedOfftarget bedFileOff.bed`
 
-4. Playing with _Sensitivity_ and _Specificity_ balance (increase of the threshold `--scoreG` leads to higher _Specificity_ and lower _Sensitivity_ and vice versa, default value is 40):
+4. Playing with _Sensitivity_ and _Specificity_ balance (increase of the threshold `--scoreG` leads to higher _Specificity_ and lower _Sensitivity_ and vice versa, default value is 20):
 `--scoreG 60`
 
-5. Increasing or decreasing minimum length of detected variant (default = 3 data points or bigger):
+5. Increasing or decreasing minimum length of detected variant (default 2, the real number of data points is this value + 1):
 `--lengthG 1`
 
-6. Increasing the number of CNVs you'd expect to get from that sample (default = 100, but for WGS samples better make it 1000 or even bigger, when such threshold is exceeded, quality threshold is increased and sample is re-analysed as many times as specified with `--maxNumIter` flag):
+6. Increasing the number of CNVs you'd expect to get from that sample (default = 10000, but for WGS samples better make it 1000 or even bigger, when such threshold is exceeded, quality threshold is increased and sample is re-analysed as many times as specified with `--maxNumIter` flag):
 `--maxNumGermCNVs 2000 --maxNumIter 5`
 
 7. Running the FDR correction (you specify number of iterations, higher the number is - more accurate FDR correction will be, but we do not recommend to make it bigger than 20 since it will slow down the calling):
@@ -30,7 +30,7 @@ So here is the pipeline which is pretty similar to germline one.
 8. Dividing your large cohort into several clusters of similar samples for more accurate parameter estimation and speeding the tool up. You specify the minimum size of the cluster (we recommend to keep it in between 20 and 100):
 ` --minimumNumOfElemsInCluster 50`
 
-9. Speeding up the tool by using several cores (only some parts of the pipeline are parallelised):
+9. Speeding up the cohort-wide steps (normalisation, variance estimation, clustering) by using several cores; trios themselves are called one after the other:
 `--numberOfThreads 4`
 
 In the end you will have a command line like:

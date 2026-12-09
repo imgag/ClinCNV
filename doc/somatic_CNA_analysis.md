@@ -1,13 +1,18 @@
 # How to run `ClinCNV` for somatic analysis
 
-Saying _somatic_ we assume that for each tumor sample sequenced you also sequence a normal sample (it can be that several tumor samples were taken from one patient and only one normal was sequenced). We don't detect such events as _mosaicism_ even if it is theoretically possible - because we don't have a request for implementing such mode in `ClinCNV`, but if you need to detect mosaic somatic events - drop us an email.
+`ClinCNV` calls somatic CNAs in two settings:
+
+* **tumor-normal**: every tumor has a matched normal sample from the same patient (several tumors may share one normal). This is the most accurate mode and most of this document is about it.
+* **tumor-only** (`--onlyTumor`): tumors without a matched normal, compared with a background of normal samples. See [Tumor-only calling](#tumor-only-calling) below.
+
+What changed in version 2.0.0 for somatic calling (single-clone tumors, new `--minimumClone`, retuned clonal-structure defaults, about 10x faster calling) is listed in the [README](../README.md#whats-new-in-200) and in [CHANGELOG.md](../CHANGELOG.md).
 
 Same as for _germline_ samples `ClinCNV` utilize on-target and (optionally) off-target coverage (explanation can be found [there](https://www.cell.com/trends/genetics/fulltext/S0168-9525(13)00127-3 ), but also `ClinCNV` may use _B-allele frequencies_ (BAFs) in _somatic_ mode. In brief, a CNV event may lead to changes in allele balance of point mutations (SNVs). The typical strategy on how to use signals from SNVs is 1) calculate read depths of SNVs for reference allele and alternative allele in both normal and tumor samples, 2) sub-select SNVs that are likely to be heterozgyous in normal tissue (which allele balance is close to 0.5 - half of reads support one allele and half support the alternative), 3) measure the deviation of allele balance from normal to tumor. For example, if a sample has normally diploid region and it has a SNV with _C_ as reference and _T_ as alternative, we may expect 50% of reads, aligned to that position, to have _C_ in their sequence and 50% should have _T_ - thus we have something close to 0.5 as a B-allele frequency at this position (more accurately, allele balance _can be modelled_ with binomial distribution with probability of success close to 0.5). But if the region was duplicated (e.g. region containing _T_ was copied and we end up with 2 genomic regions containing _T_ and 1 genomic regions containing _C_ in each cell), we expect ~33% of reads containing _C_ and ~66% containing _T_. Signal from B-allele frequencies helps a lot in somatic diagnositcs, it can help to detect allele-specific copy number changes, only B-allele frequency change may indicate Loss of Heterozygosity events and it significantly improves the accuracy of somatic calling. So we highly recommend you to obtain BAF data from your samples, even if some additional efforts are required to prepare this data.
 
 ## Targeted sequencing
 
 1. Simple analysis, having only on-target coverage from the cohort of tumor and paired normal samples with the information about pairing described in `pairs.txt` file (generation of such files described in the documentation):
-`Rscript clinCNV.R --normal normal.cov --bed bedFile.bed --tumor tumor.cov --pairs pairs.txt`
+`Rscript clinCNV.R --normal normal.cov --bed bedFile.bed --tumor tumor.cov --pair pairs.txt`
 
 2. Specifying output folder **(here and until the end of the numbered list instruction you should add the line to the line you got on the previous step)**:
 `--out /your_output_folder`
@@ -21,26 +26,27 @@ The folder `somatic` will be created and results for each samples pair will be p
 4. Playing with _Sensitivity_ and _Specificity_ balance (increase of the threshold `--scoreS` leads to higher _Specificity_ and lower _Sensitivity_ and vice versa, default value is 100, however due to size of CNAs and high level of noise due to usage of FFPE samples it is recommended to keep this value high):
 `--scoreS 150`
 
-5. Increasing or decreasing minimum length of detected variant (measured in data points, default = 10 data points or bigger):
+5. Increasing or decreasing minimum length of detected variant (measured in data points, default 9):
 `--lengthS 4`
 
 6. Including B-allele frequencies. Files with BAFs need to be located into same folder `/example/BAFs` (tumor and normal mixed, no need to keep a special directory structure):
 `--bafFolder /example/BAFs`. Due to different issues not all the samples may have BAF file, but you need to be sure that **at least one pair of tumor/normal samples has its BAF track** in the corresponding folder.
 
-7. Speeding up the tool by using several cores (only some parts of the pipeline are parallelised):
+7. Speeding up the cohort-wide steps (normalisation, parameter estimation) by using several cores:
 `--numberOfThreads 4`
+Pairs themselves are called one after the other; since version 2.0.0 this takes seconds to a few minutes per pair. To use more cores for a large cohort, split `pairs.txt` and run one `ClinCNV` process per part, each with its own copy of the BAF folder (`ClinCNV` writes its BAF results into it). Installing the `Rcpp` package makes somatic calling several times faster.
 
-8. In case if you have prior knowledge on number of clones in your tumor and the clonal inference of `ClinCNV` was not accurate you can specify the penalty for additional clones (less penalty = more clones but up to 5, default penalty is 100; it was 300 before December 2026):
+8. In case if you have prior knowledge on number of clones in your tumor and the clonal inference of `ClinCNV` was not accurate you can specify the penalty for additional clones (less penalty = more clones, at most 5; default 100, it was 300 before version 2.0.0):
 `--clonePenalty 300`
 
-Two more penalties shape the clonal structure: `--penaltyHigherCopy` (default 1, per CNA and per extra copy above 3) and `--penaltyHigherCopyOneSegment` (default 0.003, per region and per extra copy above 3). Smaller values allow higher copy numbers at lower cancer cell fractions. The old misspelled flags `--pnealtyHigherCopy` and `--pnealtyHigherCopyOneSegment` still work. The defaults were tuned on simulated data (see `doc/benchmark/`); noisier real data may need a higher `--clonePenalty`.
+Two more penalties shape the clonal structure: `--penaltyHigherCopy` (default 1, per CNA and per extra copy above 3) and `--penaltyHigherCopyOneSegment` (default 0.003, per region and per extra copy above 3). Smaller values allow higher copy numbers at lower cancer cell fractions. The old misspelled flags `--pnealtyHigherCopy` and `--pnealtyHigherCopyOneSegment` still work. The defaults were tuned on simulated data (see [benchmark](benchmark/README.md)); noisier real data may need a higher `--clonePenalty`.
 
-9. Variants' QC filtering. This parameter may have 2 values: 0, 1 or 2. 0 means that no QC filtering of variants is performed. 1 means that QC filtering is performed only at the first step of the algorithm (clonal structure inference). 2 means that even final calls will be QC filtered. It is recommended to set it equal to 2 for WES and to 1 for gene panel sequencing.
+9. Variants' QC filtering (`--filterStep`, default 1). This parameter may have 3 values: 0, 1 or 2. 0 means that no QC filtering of variants is performed. 1 means that QC filtering is performed only at the first step of the algorithm (clonal structure inference). 2 means that even final calls will be QC filtered. It is recommended to set it equal to 2 for WES and to 1 for gene panel sequencing.
 `--filterStep 0`
 
-10. Usually, starting from some cancer cell fraction and below this value the results become non trustable (most of them are false positives). This value depends on the quality of your data: for high coverage WES variants of 5% CCF can be called while for low-coverage targeted panel sequencing better keep it above 20-30%. For example, if you do not trust variants with cancer cell fraction below 20%, you need to specify it as:
+10. Usually, starting from some cancer cell fraction and below this value the results become non trustable (most of them are false positives). This value depends on the quality of your data: for high coverage WES variants of 5% CCF can be called while for low-coverage targeted panel sequencing better keep it above 20-30%. The default is `--clonalityForChecking 0.3` (0.4 before version 2.0.0). For example, if you trust variants down to a cancer cell fraction of 20%, specify:
 `--clonalityForChecking 0.2`
-`ClinCNV` will apply additional filterings for such variants. No allele balanced variants will be called below 20% since we need BAF signal to perform QC control of variants. The model itself has two limits. `--minimumPurity` (default 20%) is the smallest allowed purity of the main tumor clone. `--minimumClone` (default 0.15) is the smallest cell fraction of any clone, given as raw purity (fraction of all cells, not of tumor cells): clones below it are removed from the model, so no CNA is called with a smaller clonality. Both accept a fraction (`0.2`) or a percent (`20`). For example, to call nothing below 25% cell fraction:
+Variants below this clonality are kept only if their BAF deviation is significant, so no allele-balanced variants (for example 2/2 gains) will be called below it. A lower value finds more real subclonal CNAs on good data, a higher value protects noisy data from false low-clonality calls. The model itself has two limits. `--minimumPurity` (default 20%) is the smallest allowed purity of the main tumor clone. `--minimumClone` (default 0.15) is the smallest cell fraction of any clone, given as raw purity (fraction of all cells, not of tumor cells): clones below it are removed from the model, so no CNA is called with a smaller clonality. Both accept a fraction (`0.2`) or a percent (`20`). For example, to call nothing below 25% cell fraction:
 `--minimumPurity 25 --minimumClone 0.25`
 
 11. If you want to call only one particular pair of samples, you need to specify their IDs:
@@ -55,9 +61,25 @@ where chrN:X-Y is the coordinate of this long stretch of homozygous deletion. `C
 
 ## WGS
 
-The same, but step 3 has to be skipped. **WE HAVE NOT TESTED CLINCNV FOR WGS YET**. It may be time consuming. Try to increase the clonality step:
+The same, but step 3 has to be skipped (genomes have no off-target reads). Somatic WGS calling has not been validated systematically. For long runtimes, increase the purity step:
 
 `--purityStep 5` instead of default `--purityStep 2.5`.
+
+## Tumor-only calling
+
+Without a matched normal, `ClinCNV` compares each tumor with a background of normal samples sequenced the same way. Use 20 or more normals, and use BAF files and off-target coverage whenever you have them: without a matched normal, purity, clonality and LOH calls rely heavily on them.
+
+Put the tumors and the background normals into the same coverage tables (`--normal`, and `--normalOfftarget` for off-target), and the BAF files of the tumors into `--bafFolder`:
+
+```
+Rscript clinCNV.R --onlyTumor --normal normals_and_tumors.cov --bed bedFile.bed \
+  --normalOfftarget normals_and_tumors_off.cov --bedOfftarget bedFileOff.bed \
+  --bafFolder /example/BAFs --out /your_output_folder --scoreS 150
+```
+
+Add `--normalSample TumorID` to call one tumor only; all samples are still used to estimate the background. Germline CNVs of the tumor are reported too, since there is no normal to subtract them. The other somatic parameters (`--scoreS`, `--lengthS`, `--minimumPurity`, `--minimumClone`, `--clonePenalty`, `--purityStep`) work as in the tumor-normal mode; tumor-only allows up to 4 clones. Homozygous deletions at purity 0.8 or higher are only called when the tumor has a BAF file.
+
+On simulated data (see [simulation_testing.md](simulation_testing.md)) tumor-only finds most clonal CNAs with high precision, but subclones below a cell fraction of about 0.25 are often missed.
 
 
 
@@ -160,7 +182,7 @@ _This part describes clonal structure of sample and the plots describing the sub
 
 Each tumor sample may contain sub-clones - parts of tumor that share some unique variants between them which are not presented in samples that do not belong to this particular sub-clone. Further sub-clones may be divided into more sub-clones, etc. `ClinCNV` does not try to build a tree of somatic evolution for sub-clones, however it is crucially important to identify all these sub-clones and classify detected CNAs according to the abundance of such sub-clones.
 
-`ClinCNV` divides all the possible purities into intervals (by default from 0.05 to 1.0 with the step 0.025) and identifies from 1 up to 6 distinct sub-clone purities that help to explain big parts of variation in detected CNAs. `ClinCNV` does not try to estimate clonal structure if no CNAs were detected.
+`ClinCNV` divides all the possible purities into intervals (from `--minimumClone`, by default 0.15, to 1.0 with the step `--purityStep`, by default 2.5%) and identifies from 1 up to 5 distinct sub-clone purities that help to explain big parts of variation in detected CNAs. `ClinCNV` does not try to estimate clonal structure if no CNAs were detected.
 
 The first plot - heatmap of the likelihood landscape of variants detected in the sample, red color denotes "pretty unrealistic", blue - the opposite, darker is more likely. On y-axis you can see possible purities of the biggest clone, on x-axis - possible purity of the second biggest clone. You may see 2 main types of heatmaps: "stripe" and "ellipsoid":
 
@@ -195,7 +217,7 @@ In this tumor we can see 2 clones: major with purity 0.775 and minor with purity
 And in this example we see 3 clones at 0.3, 0.4 and 0.725, all of them have different variants, only the smallest clone has duplications of high copy numbers (>4) and all clones have copy-number neutral LOH events.
 ![Barplot of clonal landscape][barplot_multiple_clone]
 
-`ClinCNV` was never intended to be a tool for clonal evolution reconstruction, however, it makes corrections according to number of clones. But `ClinCNV` can still make mistakes. If `ClinCNV` tells you that there are 2 clones and you are absolutely sure that there should be only 1 clone, you can increase the penalty for a new clone with the flag, e.g.: `--clonePenalty 500` instead of default 200. Decrease this parameter if you want the tool to be more sensitive to different clones. This parameter does not affect the heatmap explained above - use it as a guide for choosing the penalty for additional clones in complex cases.
+`ClinCNV` was never intended to be a tool for clonal evolution reconstruction, however, it makes corrections according to number of clones. But `ClinCNV` can still make mistakes. If `ClinCNV` tells you that there are 2 clones and you are absolutely sure that there should be only 1 clone, you can increase the penalty for a new clone with the flag, e.g.: `--clonePenalty 300` instead of the default 100. Decrease this parameter if you want the tool to be more sensitive to different clones. This parameter does not affect the heatmap explained above - use it as a guide for choosing the penalty for additional clones in complex cases.
 
 
 ### CNAs visualization plots
@@ -243,7 +265,7 @@ Results of somatic CNA calling are summarised in a table:
 
 ![Table of results][results_table]
 
-Top three lines just shows type of the analysis, the version used and when the analysis was finished and may be ignored.
+Top three lines just show the type of the analysis, the `ClinCNV` version used and when the analysis was finished and may be ignored.
 
 The fourth line is informative. At first, _QC_ shows predicted False Discovery Rate. It is measured as the percentage of CNVs that were detected as allele imbalanced, but show no deviation in BAFs. _gender of sample_ is, actually, gender of sample. Then there is estimated ploidy (rarely equal exactly to to 2 even if no CNAs were detected since it is estimated from coverage and it is, after all the transformations, continuous-like). Then clonality -- it shows different sub-clones' cancer cell fraction. The biggest number is considered as _purity_ of the tumor. Other numbers are given relatively to all the DNA sequenced, thus, not normalized by purity.
 
@@ -309,32 +331,32 @@ Ask them at `german dot demidov at medizin dot uni-tuebingen dot de`. We are gla
 
 
 
-[BAF_barplot]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_barplot1.png "Barplot of deviated BAFs on chromosome arm level"
-[BAF_barplot_more]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_barplot2.png "Barplot of deviated BAFs on chromosome arm level"
-[BAF_barplot_even_more]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_barplot3.png "Barplot of deviated BAFs on chromosome arm level"
-[BAF_barplot_even_more]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_barplot3.png "Barplot of deviated BAFs on chromosome arm level"
-[BAF_track]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_BAFs_tumor_normal.png "IGV track of BAFs"
-[BAF_track_chr]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_BAF_chr_level.png "IGV track of BAFs"
-[BAF_track_plus_pvals]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_BAF_pvalue.png "IGV track of BAFs"
-[BAF_track_plus_pvals_norm]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_BAF_pvalue_normal.png "IGV track of BAFs"
-[IGV_tracks_high_clonality]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_IGV_tracks_high_clonality.png "IGV track of copy number"
-[IGV_tracks_low_clonality]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_IGV_tracks_low_clonality.png "IGV track of copy number"
-[IGV_tracks_all]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_IGV_tracks_all.png "IGV track of copy number"
-[IGV_tracks_chrom]: https://github.com/imgag/ClinCNV/raw/master/doc/images/somatic_IGV_tracks_chrom.png "IGV track of copy number"
+[BAF_barplot]: images/somatic_barplot1.png "Barplot of deviated BAFs on chromosome arm level"
+[BAF_barplot_more]: images/somatic_barplot2.png "Barplot of deviated BAFs on chromosome arm level"
+[BAF_barplot_even_more]: images/somatic_barplot3.png "Barplot of deviated BAFs on chromosome arm level"
+[BAF_barplot_even_more]: images/somatic_barplot3.png "Barplot of deviated BAFs on chromosome arm level"
+[BAF_track]: images/somatic_BAFs_tumor_normal.png "IGV track of BAFs"
+[BAF_track_chr]: images/somatic_BAF_chr_level.png "IGV track of BAFs"
+[BAF_track_plus_pvals]: images/somatic_BAF_pvalue.png "IGV track of BAFs"
+[BAF_track_plus_pvals_norm]: images/somatic_BAF_pvalue_normal.png "IGV track of BAFs"
+[IGV_tracks_high_clonality]: images/somatic_IGV_tracks_high_clonality.png "IGV track of copy number"
+[IGV_tracks_low_clonality]: images/somatic_IGV_tracks_low_clonality.png "IGV track of copy number"
+[IGV_tracks_all]: images/somatic_IGV_tracks_all.png "IGV track of copy number"
+[IGV_tracks_chrom]: images/somatic_IGV_tracks_chrom.png "IGV track of copy number"
 
-[stripe_low_clone]: https://github.com/imgag/ClinCNV/raw/master/doc/images/stripe_low_clone.png "Heatmap of likelihood landscape"
-[stripe_high_clone]: https://github.com/imgag/ClinCNV/raw/master/doc/images/stripe_high_clone.png "Heatmap of likelihood landscape"
-[ellipsoid_low_clone]: https://github.com/imgag/ClinCNV/raw/master/doc/images/ellipsoid_low_clone.png "Heatmap of likelihood landscape"
-[ellipsoid_high_clone]: https://github.com/imgag/ClinCNV/raw/master/doc/images/ellipsoid_high_clone.png "Heatmap of likelihood landscape"
-[strange_pattern]: https://github.com/imgag/ClinCNV/raw/master/doc/images/strange_pattern.png "Heatmap of likelihood landscape"
-[strange_pattern2]: https://github.com/imgag/ClinCNV/raw/master/doc/images/strange_pattern2.png "Heatmap of likelihood landscape"
-[barplot_one_clone]: https://github.com/imgag/ClinCNV/raw/master/doc/images/barplot_one_clone.png "Barplot of clonal landscape"
-[barplot_two_clone]: https://github.com/imgag/ClinCNV/raw/master/doc/images/barplot_two_clone.png "Barplot of clonal landscape"
-[barplot_multiple_clone]: https://github.com/imgag/ClinCNV/raw/master/doc/images/barplot_multiple_clone.png "Barplot of clonal landscape"
+[stripe_low_clone]: images/stripe_low_clone.png "Heatmap of likelihood landscape"
+[stripe_high_clone]: images/stripe_high_clone.png "Heatmap of likelihood landscape"
+[ellipsoid_low_clone]: images/ellipsoid_low_clone.png "Heatmap of likelihood landscape"
+[ellipsoid_high_clone]: images/ellipsoid_high_clone.png "Heatmap of likelihood landscape"
+[strange_pattern]: images/strange_pattern.png "Heatmap of likelihood landscape"
+[strange_pattern2]: images/strange_pattern2.png "Heatmap of likelihood landscape"
+[barplot_one_clone]: images/barplot_one_clone.png "Barplot of clonal landscape"
+[barplot_two_clone]: images/barplot_two_clone.png "Barplot of clonal landscape"
+[barplot_multiple_clone]: images/barplot_multiple_clone.png "Barplot of clonal landscape"
 
 [chrom_plot]: ./images/CNAs_plot_other_form.png "Chromosomal plot of CNAs"
 [allele_cna_plot]: ./images/CNAs_plot.png "Allele-specific plot of CNAs"
 [somatic_2nd_round]: ./images/somatic_2nd_round.png "2nd round of somatic CNAs"
 [clincnv_wrong]: ./images/clincnv_wrong.png "ClinCNV wrong"
 
-[results_table]: https://github.com/imgag/ClinCNV/raw/master/doc/images/results_table.png "Table of results"
+[results_table]: images/results_table.png "Table of results"

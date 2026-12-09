@@ -1,0 +1,40 @@
+# Changelog
+
+## 2.0.0 (2026-12-09)
+
+Developed by German Demidov together with Claude (an AI model by Anthropic), starting from ClinCNV 1.20.0. Input files and the command line are compatible with 1.x. Somatic defaults changed, so somatic results differ from 1.x; germline results are the same except where `--superRecall` is used.
+
+### Runtime and compatibility
+
+- R 4.x support: fixed `if()` conditions on vectors (errors since R 4.2) in the BAF reading and the length-based normalisation, the R version check, Rcpp detection and the stringsAsFactors default of R 4.0.
+- Exit with status 1 on input errors.
+- `--numberOfThreads`: germline samples are called in parallel (one forked process per sample) and the cohort-wide steps use parallel workers. If workers can not be started or a worker fails, the run continues sequentially. Sequential and parallel results are identical.
+- Germline calling about 6x faster on one thread (README example: 15 min -> 2.5 min, 1.2 min with 4 threads), identical output.
+- Somatic calling about 10x faster (BAF likelihoods, clone search, segment scoring), identical output. Optional C++ code via `Rcpp`, with an R fallback when Rcpp or a compiler is missing.
+
+### Somatic calling (changes results)
+
+- A tumor may consist of a single clone (1.x always reported at least two).
+- BAF likelihood of balanced states (1/1, 2/2) is no longer halved; this removed most false low-clonality LOH and allelic-imbalance calls (target precision 0.835 -> 0.993 on 40 simulated pairs together with the other fixes).
+- Purity likelihoods of the second round of CNAs no longer overwrite each other.
+- New `--minimumClone` (default 0.15, raw cell fraction); `--minimumPurity` now applies to the main clone and defaults to 20%. Both accept a fraction or a percent.
+- New defaults tuned on simulated data: `--clonePenalty` 100 (was 300), `--penaltyHigherCopyOneSegment` 0.003 (was 0.01), `--clonalityForChecking` 0.3 (was 0.4).
+- `--penaltyHigherCopy` and `--penaltyHigherCopyOneSegment` replace the misspelled `--pnealtyHigherCopy*`, which still work as aliases.
+- Tumor-only: correct expected BAF on male chrX/chrY; homozygous deletions at purity >= 0.8 allowed when the sample has BAF data; BAF expectation for regions without copies left; q-values compared on the CNV's own chromosome.
+- BAF heterozygosity test uses each SNV's own overdispersion factor.
+- Off-target data: fixed crashes in tumor-only (no filtered bin) and tumor-normal (chromosomes without off-target bins); the low-coverage filter now uses the off-target bed, the systematically-low-coverage filter is computed on off-target data, and germline/tumor-only off-target coverage is no longer divided by on-target medians.
+- `predictWholeGenomeEvent`: columns 2..n are used instead of 2:1.
+
+### Germline
+
+- `--superRecall` restarts from its given value for every sample instead of carrying a raised threshold over to later samples.
+
+### Testing and documentation
+
+- `helper_scripts/simulate_cohorts.py`, `compare_simulation.py` and `benchmark_report.py`: synthetic cohorts with a known truth, truth comparison and a benchmark report ([doc/simulation_testing.md](doc/simulation_testing.md), [doc/benchmark](doc/benchmark/README.md)).
+- Unused and unreachable code removed.
+- README and manuals rewritten for 2.0.0.
+
+## 1.x
+
+See the history of the original repository, [imgag/ClinCNV](https://github.com/imgag/ClinCNV).
