@@ -273,6 +273,23 @@ for (sam_no in 1:ncol(coverage.normalised)) {
       best_purities = list()
       best_purities_scores = list()
       
+      # Row minimum over the columns of each purity value, once; the row minimum over the columns of a set
+      # of purities is then the minimum of these (exact). Last column: Inf, for values that are no purity.
+      purityValues = unique(local_purities)
+      columnsToPurityValues = match(local_purities, purityValues)
+      rowMinimumsOfPurities = matrix(Inf, nrow=nrow(matrix_of_likeliks_for_purity), ncol=length(purityValues) + 1)
+      for (column in 1:ncol(matrix_of_likeliks_for_purity)) {
+        rowMinimumsOfPurities[,columnsToPurityValues[column]] = pmin(rowMinimumsOfPurities[,columnsToPurityValues[column]], matrix_of_likeliks_for_purity[,column])
+      }
+      purityValueIndex = function(values) {
+        indices = match(values, purityValues)
+        indices[is.na(indices)] = length(purityValues) + 1
+        indices
+      }
+      rowMinimumsOfAllowed = rowMinimumsOfPurities[,purityValueIndex(vector_of_allowed_purities)[1]]
+      for (allowedIndex in purityValueIndex(vector_of_allowed_purities)) {
+        rowMinimumsOfAllowed = pmin(rowMinimumsOfAllowed, rowMinimumsOfPurities[,allowedIndex])
+      }
       for (num_of_clones in 1:4) {
         min_final_sum_cancer = 10**100
         
@@ -280,16 +297,24 @@ for (sam_no in 1:ncol(coverage.normalised)) {
         
         combination_of_purities <- combn(putential_purities, num_of_clones)
         winning_combination = combination_of_purities[,1]
-        for (i in 1:ncol(combination_of_purities)) {
-          # the main (largest) tumor clone has to reach --minimumPurity
-          if (max(combination_of_purities[,i]) < opt$minimumPurity / 100 - 10**-6) next
-          vector_of_allowed_purities_cancer <- c(vector_of_allowed_purities, combination_of_purities[,i])
-          matrix_of_likeliks_for_purity_limited = matrix_of_likeliks_for_purity[, which(local_purities %in% vector_of_allowed_purities_cancer), drop=F]
-
-          final_sum_cancer <- sum(apply(matrix_of_likeliks_for_purity_limited, 1, min))
-          if (final_sum_cancer < min_final_sum_cancer) {
-            best_purities[[num_of_clones]] = vector_of_allowed_purities_cancer
-            min_final_sum_cancer = final_sum_cancer
+        # Scores of blocks of combinations at once: colSums of the row minimums equals
+        # sum(apply(matrix_of_likeliks_for_purity_limited, 1, min)) of the former per-combination loop
+        combinationIndices = matrix(purityValueIndex(combination_of_purities), nrow=num_of_clones)
+        blockSize = max(1, floor(10**7 / max(1, nrow(matrix_of_likeliks_for_purity))))
+        for (blockStart in seq(1, ncol(combination_of_purities), by=blockSize)) {
+          combinationsInBlock = blockStart:min(ncol(combination_of_purities), blockStart + blockSize - 1)
+          rowMinimumsOfCombinations = matrix(rowMinimumsOfAllowed, nrow=nrow(matrix_of_likeliks_for_purity), ncol=length(combinationsInBlock))
+          for (clone in 1:num_of_clones) {
+            rowMinimumsOfCombinations = pmin(rowMinimumsOfCombinations, rowMinimumsOfPurities[,combinationIndices[clone, combinationsInBlock],drop=F])
+          }
+          sumsOfCombinations = colSums(rowMinimumsOfCombinations)
+          # the main (largest) tumor clone has to reach --minimumPurity: other combinations are skipped
+          mainCloneTooSmall = apply(combination_of_purities[,combinationsInBlock,drop=F], 2, max) < opt$minimumPurity / 100 - 10**-6
+          sumsOfCombinations[mainCloneTooSmall] = Inf
+          bestInBlock = which.min(sumsOfCombinations)
+          if (length(bestInBlock) == 1 && sumsOfCombinations[bestInBlock] < min_final_sum_cancer) {
+            best_purities[[num_of_clones]] = c(vector_of_allowed_purities, combination_of_purities[,combinationsInBlock[bestInBlock]])
+            min_final_sum_cancer = sumsOfCombinations[bestInBlock]
             best_purities_scores[[num_of_clones]] = min_final_sum_cancer + penalty_for_additional_clones
           }
         }
@@ -346,12 +371,13 @@ for (sam_no in 1:ncol(coverage.normalised)) {
           
           likeliks_from_baf = matrix(0, nrow = nrow(baf_from_chr), ncol=length(approximation_baf_expected_value))
           
-          for (snv in 1:nrow(baf_from_chr)) {
-            corrected_for_alignment = proportion_heterozygous * 2 * approximation_baf_expected_value
-            corrected_for_alignment[which.min(corrected_for_alignment)] = 0.01
-            corrected_for_alignment[which.max(corrected_for_alignment)] = 0.99
-            likeliks_from_baf[snv,] = dbinom(round(baf_from_chr[snv,6] * baf_from_chr[snv,5]), baf_from_chr[snv,6], corrected_for_alignment)
-          }
+          corrected_for_alignment = proportion_heterozygous * 2 * approximation_baf_expected_value
+          corrected_for_alignment[which.min(corrected_for_alignment)] = 0.01
+          corrected_for_alignment[which.max(corrected_for_alignment)] = 0.99
+          # all SNVs at once (row snv: dbinom(alt reads of snv, depth of snv, corrected_for_alignment))
+          likeliks_from_baf[,] = dbinom(rep(round(baf_from_chr[,6] * baf_from_chr[,5]), length(corrected_for_alignment)),
+                                        rep(baf_from_chr[,6], length(corrected_for_alignment)),
+                                        rep(corrected_for_alignment, each=nrow(baf_from_chr)))
           likeliks_from_baf[likeliks_from_baf < 10**-50] = 10**-50
           
           actual_likeliks_to_add_chr = matrix(0, nrow = nrow(baf_from_chr), ncol=length(local_cn_states_tumor_only))
@@ -374,10 +400,24 @@ for (sam_no in 1:ncol(coverage.normalised)) {
           }
           
           
-          for (snv in 1:nrow(baf_from_chr)) {
-            index_to_plus <- which(globalBed[,1] == chrom & globalBed[,2]  <= baf_from_chr[snv,2] & globalBed[,3]  >= baf_from_chr[snv,2])
-            if (length(index_to_plus) > 0) {
-              globalMatrixOfLikeliks[index_to_plus[1],] = globalMatrixOfLikeliks[index_to_plus[1],] + actual_likeliks_to_add_chr[snv,]
+          if (is.numeric(globalBed[,2]) & is.numeric(globalBed[,3]) & is.numeric(baf_from_chr[,2])) {
+            # first region of the chromosome containing the SNV position, for all SNVs at once
+            snvPositions = data.frame(chrom, baf_from_chr[,2], baf_from_chr[,2])
+            index_to_plus = findClosestBedRegions(snvPositions, globalBed, 0)
+            # several SNVs in one region are added one by one in their original order
+            snvsToAdd = which(index_to_plus > 0)
+            while (length(snvsToAdd) > 0) {
+              firstOfRegion = !duplicated(index_to_plus[snvsToAdd])
+              snvsNow = snvsToAdd[firstOfRegion]
+              globalMatrixOfLikeliks[index_to_plus[snvsNow],] = globalMatrixOfLikeliks[index_to_plus[snvsNow],,drop=F] + actual_likeliks_to_add_chr[snvsNow,,drop=F]
+              snvsToAdd = snvsToAdd[!firstOfRegion]
+            }
+          } else {
+            for (snv in 1:nrow(baf_from_chr)) {
+              index_to_plus <- which(globalBed[,1] == chrom & globalBed[,2]  <= baf_from_chr[snv,2] & globalBed[,3]  >= baf_from_chr[snv,2])
+              if (length(index_to_plus) > 0) {
+                globalMatrixOfLikeliks[index_to_plus[1],] = globalMatrixOfLikeliks[index_to_plus[1],] + actual_likeliks_to_add_chr[snv,]
+              }
             }
           }
         }
@@ -418,7 +458,8 @@ for (sam_no in 1:ncol(coverage.normalised)) {
         
         copy_numbers_for_penalties = 3 - (local_actual_major_alleles + local_actual_minor_alleles)
         copy_numbers_for_penalties[which(copy_numbers_for_penalties > 0)] = 0
-        toyMatrixOfLikeliks = sweep(toyMatrixOfLikeliks, 2, abs(copy_numbers_for_penalties) * opt$pnealtyHigherCopyOneSegment, FUN="+")
+        # same as sweep(toyMatrixOfLikeliks, 2, ..., FUN="+")
+        toyMatrixOfLikeliks = toyMatrixOfLikeliks + rep(abs(copy_numbers_for_penalties) * opt$pnealtyHigherCopyOneSegment, each=nrow(toyMatrixOfLikeliks))
         
         penaltyForHigherCN = opt$pnealtyHigherCopy
         copy_numbers_for_penalties = 3 - (local_actual_major_alleles + local_actual_minor_alleles)

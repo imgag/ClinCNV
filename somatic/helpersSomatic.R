@@ -164,15 +164,32 @@ formilngLogFoldChange <- function(pairs, normalCov, tumorCov, currentBedFile, ge
 form_matrix_of_likeliks_one_sample <- function(i, vector_of_values, sds, cn_states) {
   
   vector_of_states <- cn_states
-  
-  sdsTmp = sds
-  matrix_of_BFs = sapply(1:length(vector_of_states), function(l) {
-    sds = sdsTmp
-    value = return_likelik((vector_of_values - vector_of_states[l]) / (sds ) ) / (sds ) + 10^-100
-    return(-2 * log(value))
-  })
+  # values and sds are recycled to the longer of the two, as the elementwise arithmetic did per state
+  numberOfRows = max(length(vector_of_values), length(sds))
+  if (numberOfRows <= 1 | length(vector_of_values) == 0 | length(sds) == 0 | length(vector_of_states) == 0) {
+    # sapply returns a vector or a list here, not a matrix; callers rely on that
+    sdsTmp = sds
+    matrix_of_BFs = sapply(1:length(vector_of_states), function(l) {
+      sds = sdsTmp
+      value = return_likelik((vector_of_values - vector_of_states[l]) / (sds ) ) / (sds ) + 10^-100
+      return(-2 * log(value))
+    })
+    return(matrix_of_BFs)
+  }
+  # all states at once (column-major, values and sds recycled along each column):
+  # column l holds the same values as the former per-state computation
+  valuesRecycled = rep_len(as.vector(vector_of_values), numberOfRows)
+  sdsRecycled = rep_len(as.vector(sds), numberOfRows)
+  if (Rcpp_global) {
+    # compiled version of the lines below (generalHelpers.R), identical values
+    return(likelihoodMatrixFromTable(as.numeric(valuesRecycled), as.numeric(sdsRecycled), as.numeric(sdsRecycled), -Inf, as.numeric(vector_of_states), vect_of_t_likeliks, 10^-100, 1))
+  }
+  value = return_likelik((valuesRecycled - rep(vector_of_states, each=numberOfRows)) / (sdsRecycled ) ) / (sdsRecycled ) + 10^-100
+  matrix_of_BFs = -2 * log(value)
+  dim(matrix_of_BFs) = c(numberOfRows, length(vector_of_states))
   return(matrix_of_BFs)
 }
+
 
 
 
@@ -186,7 +203,8 @@ form_matrix_of_likeliks_one_sample <- function(i, vector_of_values, sds, cn_stat
 return_likelik <- function(x) {
   x = as.vector(x)
   x = round(abs(x * 1000)) + 1
-  x = replace(x, which(x >= length(vect_of_t_likeliks)), length(vect_of_t_likeliks) - 1)
+  # same as replace(x, which(x >= length), length - 1), NaN stays NaN
+  x = pmin(x, length(vect_of_t_likeliks) - 1)
   return(vect_of_t_likeliks[x])
 }
 
@@ -851,12 +869,25 @@ plotFoundCNVsNew <- function(sam_no, found_CNVs, toyLogFoldChange, toyBedFile, o
 }
 
 
+# For every value v of values: min(abs(v - points)), as sapply(values, function(v) min(abs(v - points))).
+# The minimum is reached at one of the two sorted neighbours of v, so only those are checked.
+minimalAbsoluteDistances <- function(values, points) {
+  if (length(points) == 0 | anyNA(points) | anyNA(values)) {
+    return(sapply(seq_along(values), function(i) {min(abs(values[i] - points))}))
+  }
+  sortedPoints = sort(points)
+  rightNeighbour = findInterval(values, sortedPoints) + 1
+  leftNeighbour = pmax(rightNeighbour - 1, 1)
+  rightNeighbour = pmin(rightNeighbour, length(sortedPoints))
+  return(pmin(abs(values - sortedPoints[leftNeighbour]), abs(values - sortedPoints[rightNeighbour])))
+}
+
 determine_potential_states = function(sampleLogFold, local_cn_states, sampleLogFoldOfftarget=NULL) {
   arrayOfMedians <- runmed(sampleLogFold, opt$lengthS)
   if (!is.null(sampleLogFoldOfftarget)) {
     arrayOfMedians <- c(arrayOfMedians, runmed(sampleLogFoldOfftarget, opt$lengthS))
   }
-  diffsFromCoverage <- sapply(1:length(local_cn_states), function(i) {min(abs(log2(local_cn_states[i] / 2) - (arrayOfMedians)))})
+  diffsFromCoverage <- minimalAbsoluteDistances(log2(local_cn_states / 2), arrayOfMedians)
   blocked_states = setdiff(which(diffsFromCoverage > log2(1.05)), c(1,2))
   return(blocked_states)
 }

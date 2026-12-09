@@ -40,7 +40,8 @@ python3 helper_scripts/compare_simulation.py --sim sim --mode tumor_only   --res
 ```
 
 `tumor_only/normal.cov` holds 25 background normals and the 25 tumors together,
-as `--onlyTumor` expects. The tumor-normal run takes ~3 min per pair; it can be
+as `--onlyTumor` expects. The tumor-normal run takes ~15 s per pair (~2 min before the
+somatic speedup, 2026-12-09) plus ~5 s per pair of BAF preprocessing; it can be
 split by running several processes with subsets of `pairs.txt` (use a separate
 copy of the BAF folder per process, ClinCNV writes into it).
 

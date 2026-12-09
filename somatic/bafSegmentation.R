@@ -70,31 +70,18 @@ returnBAlleleFreqs <- function(healthySampleName, tumorSampleName, folderBAF, be
       return(list(NULL, NULL))
     }
     
-    indicesOfSNVsToRemove <- c()
-    currentChrom = "chrN"
-    matrOfBedRegionsInChrom = c()
-    for (i in 1:nrow(healthySample)) {
-      if (healthySample[i,1] != currentChrom) {
-        currentChrom = healthySample[i,1]
-        matrOfBedRegionsInChrom = bedFileForFiltering[which(bedFileForFiltering[,1] == currentChrom),]
-      }
-      ifItIsInsideBed <- which(as.numeric(matrOfBedRegionsInChrom[,2]) - 50 <= as.numeric(healthySample[i,2]) & as.numeric(matrOfBedRegionsInChrom[,3]) + 50 >= as.numeric(healthySample[i,3]))
-      if (length(ifItIsInsideBed) == 0) {
-        indicesOfSNVsToRemove <- c(indicesOfSNVsToRemove, i)
-      }
-    }
+    # SNVs not inside any bed region (+-50bp) are removed
+    indicesOfSNVsToRemove <- which(findClosestBedRegions(healthySample, bedFileForFiltering, 50) == 0)
     if (length(indicesOfSNVsToRemove) > 0)
       healthySample = healthySample[-indicesOfSNVsToRemove,]
     
-    i = 1
-    indicesToRemove <- c()
+    # neighbouring SNVs closer than 30bp are both removed (pairs i, i + 1 for i up to nrow - 2, as before)
     lengthOfClusteredVariants <- 30
-    while (i != nrow(healthySample) - 1) {
-      if (abs(healthySample[i,2] - healthySample[i + 1,2]) < lengthOfClusteredVariants) {
-        indicesToRemove <- c(indicesToRemove, i)
-        indicesToRemove <- c(indicesToRemove, i + 1)
-      }
-      i = i + 1
+    indicesToRemove <- c()
+    if (nrow(healthySample) >= 3) {
+      firstOfPair = 1:(nrow(healthySample) - 2)
+      clustered = which(abs(healthySample[firstOfPair,2] - healthySample[firstOfPair + 1,2]) < lengthOfClusteredVariants)
+      indicesToRemove = c(clustered, clustered + 1)
     }
     if (length(indicesToRemove) > 0)
       healthySample = healthySample[-unique(indicesToRemove),]
