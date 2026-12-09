@@ -38,8 +38,8 @@ The folder `somatic` will be created and results for each samples pair will be p
 
 10. Usually, starting from some cancer cell fraction and below this value the results become non trustable (most of them are false positives). This value depends on the quality of your data: for high coverage WES variants of 5% CCF can be called while for low-coverage targeted panel sequencing better keep it above 20-30%. For example, if you do not trust variants with cancer cell fraction below 20%, you need to specify it as:
 `--clonalityForChecking 0.2`
-`ClinCNV` will apply additional filterings for such variants. No allele balanced variants will be called below 20% since we need BAF signal to perform QC control of variants. If you absolutely do not trust variants with cancer cell fraction below 20%, you may specify:
-`--minimumPurity 20`
+`ClinCNV` will apply additional filterings for such variants. No allele balanced variants will be called below 20% since we need BAF signal to perform QC control of variants. The model itself has two limits. `--minimumPurity` (default 20%) is the smallest allowed purity of the main tumor clone. `--minimumClone` (default 0.15) is the smallest cell fraction of any clone, given as raw purity (fraction of all cells, not of tumor cells): clones below it are removed from the model, so no CNA is called with a smaller clonality. Both accept a fraction (`0.2`) or a percent (`20`). For example, to call nothing below 25% cell fraction:
+`--minimumPurity 25 --minimumClone 0.25`
 
 11. If you want to call only one particular pair of samples, you need to specify their IDs:
 `--normalSample IDofNormal --tumorSample IDofTumor`

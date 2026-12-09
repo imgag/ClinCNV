@@ -134,8 +134,11 @@ option_list = list(
   make_option("--mosaicism", action="store_true", default=F, 
               help="if mosaic calling should be performed"),  
   
-  make_option("--minimumPurity", type="double", default=5, 
-              help="minimum purity for somatic samples"),  
+  make_option("--minimumPurity", type="double", default=20, 
+              help="minimum purity of the main tumor clone; a value <= 1 is a fraction (0.2), a value > 1 a percent (20) [default %default]"),  
+  
+  make_option("--minimumClone", type="double", default=0.15, 
+              help="minimum cell fraction (raw purity, not relative to the tumor) of any clone; smaller clones are removed from the model. A value <= 1 is a fraction, > 1 a percent [default %default]"),  
   
   make_option("--superRecall", type="double", default=10000, 
               help="Super recall mode - after calling normal CNVs it tries to find CNVs with any length that are better than pre-specified threshold"),  
@@ -196,6 +199,9 @@ option_list = list(
 
 opt_parser = OptionParser(option_list=option_list);
 opt = parse_args(opt_parser);
+# --minimumPurity and --minimumClone accept a fraction (<= 1) or a percent (> 1); internally both are percents
+if (opt$minimumPurity <= 1) opt$minimumPurity = 100 * opt$minimumPurity
+if (opt$minimumClone <= 1) opt$minimumClone = 100 * opt$minimumClone
 opt$folderWithScript = normalizePath(opt$folderWithScript)
 print(paste("We run script located in folder" , opt$folderWithScript, ". Please, specify ABSOLUTE paths, relative paths do not work for every machine. If everything crashes, please, check the correctness of this path first."))
 

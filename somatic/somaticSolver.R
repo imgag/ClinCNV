@@ -108,7 +108,8 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
   cn_states <- c()
   maxCopyNumberAllowed = opt$maximumSomaticCN
   copy_numbers = 0:maxCopyNumberAllowed
-  purity <- seq(from=opt$minimumPurity, to=100.1, by=opt$purityStep) / 100
+  # clones smaller than --minimumClone are not part of the model at all
+  purity <- seq(from=opt$minimumClone, to=100.1, by=opt$purityStep) / 100
   purities <- c()
   puritiesSecond <- c()
   copy_numbers_used_major = c()
@@ -172,8 +173,8 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
     complexTumor = F
   }
   if (complexTumor) {
-    purityDoubleCopyNumberEvent = seq(from=max(2 * opt$minimumPurity, 20), to=100.1, by=opt$purityStep) / 100
-    puritySecondCopyNumberEvent = seq(from=opt$minimumPurity, to=100.1, by=opt$purityStep) / 100
+    purityDoubleCopyNumberEvent = seq(from=max(2 * opt$minimumClone, 20), to=100.1, by=opt$purityStep) / 100
+    puritySecondCopyNumberEvent = seq(from=opt$minimumClone, to=100.1, by=opt$purityStep) / 100
     copy_numbers_double_event = 0:2
     copy_number_second_events = c(0,2)
     for (pur in purityDoubleCopyNumberEvent) {

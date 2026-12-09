@@ -65,3 +65,19 @@ Before the fixes in the pull request after #4 (min. 2 clones, male BAF baseline,
 homdels capped at purity 0.775, ...) the numbers were: tumor-normal CN correct
 94%, clonality MAE 0.039, every single-clone tumor with a spurious second
 clone; tumor-only precision 0.698.
+
+## Benchmark report
+
+`helper_scripts/benchmark_report.py` writes a markdown report with plots for a
+tumor-normal run: truth-vs-inferred purity and clonality, clone structure per
+sample, and IGV-like whole-genome views of the worst samples. The current one
+is in [`doc/benchmark/`](benchmark/README.md). It was made with:
+
+```
+python3 helper_scripts/simulate_cohorts.py --out sim40 --cohorts tumor_normal --n 40 --targets 60000 --max-clones 3 --seed 2
+Rscript clinCNV.R --normal sim40/tumor_normal/normal.cov --tumor sim40/tumor_normal/tumor.cov \
+  --pair sim40/tumor_normal/pairs.txt --bafFolder sim40/tumor_normal/bafs --bed sim40/bed.bed --out res40 --hg38 --folderWithScript $PWD
+python3 helper_scripts/benchmark_report.py --sim sim40 --res res40 --out doc/benchmark --notes doc/benchmark/findings.md
+```
+
+The tumor-normal run took ~45 min split over 4 processes (58k targets, 40 pairs).

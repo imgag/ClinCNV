@@ -12,7 +12,7 @@ Model (kept as simple as possible):
     target_efficiency is a per-target factor shared by all samples (mimics
     capture efficiency so that the cohort median actually matters).
   * germline: random sex, a few short germline CNVs per sample.
-  * somatic: one tumor per normal. Purity in [0.4, 0.95], 1 or 2 clones.
+  * somatic: one tumor per normal. Purity in [0.4, 0.95], 1 to --max-clones clones.
     Tens of long (multi-Mb) allele-specific CNAs, plus 2 homozygous
     deletions and 2 high-copy amplifications of ~10-15 targets, all clonal.
     A CNA in a cell fraction f changes the expected copy number to
@@ -146,17 +146,30 @@ def add_somatic(normal, name, chroms, chrom_idx, rng, args):
     for ev in normal.events:  # keep somatic events away from germline CNVs
         free[ev[1]] = False
     purity = round(float(rng.uniform(args.min_purity, args.max_purity)), 3)
-    n_clones = int(rng.integers(1, 3))
+    n_clones = int(rng.integers(1, args.max_clones + 1))
     fractions = [purity]
     if n_clones == 2:
         fractions.append(round(purity * float(rng.uniform(0.35, 0.65)), 3))
+    elif n_clones == 3:
+        f2 = purity * float(rng.uniform(0.55, 0.75))
+        f3 = max(purity * float(rng.uniform(0.25, 0.4)), args.min_clone)
+        fractions.append(round(f2, 3))
+        if f2 - f3 >= 0.1:
+            fractions.append(round(f3, 3))
+        n_clones = len(fractions)
     spacing = args.spacing
     plan = []
     for _ in range(int(rng.integers(args.min_long, args.max_long + 1))):
         mb = rng.uniform(2, 20)
         length = max(int(mb * 1e6 / spacing), 15)
         major, minor = [(1, 0), (1, 0), (2, 1), (2, 1), (2, 0), (3, 1), (2, 2)][rng.integers(7)]
-        clone = 1 if (n_clones == 2 and rng.random() < 0.4) else 0
+        if n_clones == 2:
+            clone = 1 if rng.random() < 0.4 else 0
+        elif n_clones == 3:
+            r = rng.random()
+            clone = 0 if r < 0.5 else (1 if r < 0.75 else 2)
+        else:
+            clone = 0
         plan.append((length, major, minor, clone))
     for _ in range(2):  # homozygous deletions, clonal
         plan.append((int(rng.integers(10, 16)), 0, 0, 0))
@@ -252,6 +265,10 @@ def main():
                     help="expected BAF of a balanced het SNV (real data: ~0.48, reference bias)")
     ap.add_argument("--min-purity", type=float, default=0.4)
     ap.add_argument("--max-purity", type=float, default=0.95)
+    ap.add_argument("--max-clones", type=int, default=2, choices=[1, 2, 3],
+                    help="tumors get 1..max-clones clones (3: subclones at ~0.55-0.75 and ~0.25-0.4 of purity)")
+    ap.add_argument("--min-clone", type=float, default=0.15,
+                    help="smallest simulated clone cell fraction (only used for the 3rd clone)")
     ap.add_argument("--min-long", type=int, default=10)
     ap.add_argument("--max-long", type=int, default=30)
     ap.add_argument("--cohorts", default="germline,tumor_normal,tumor_only")
