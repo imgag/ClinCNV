@@ -36,28 +36,8 @@ EstimateModeSimple <- function(x, chrom="", genders=NULL) {
 
 
 
-determineSDsOfGermlineSample <- function(x) {
-  return(Qn(x))
-}
 
-determineSDsOfGermlineProbe <- function(x, i) {
-  if (bedFile[i,1] %in% c("chrX", "chrY")) {
-    x = x[which(x > median(x))]
-  }
-  return(Qn(x))
-}
 
-esimtateVarianceFromSampleNoise <- function(vecOfSDsParam, numberOfRepetitions) {
-  sds <- rep(0, numberOfRepetitions)
-  multiplicatorForSN <- rep(0, numberOfRepetitions)
-  for (j in 1:numberOfRepetitions) {
-    generatedRandomSample <- rnorm(length(vecOfSDsParam), mean=0, sd=vecOfSDsParam)
-    sds[j] = sd(generatedRandomSample)
-    multiplicatorForSN[j] = sds[j] / Qn(generatedRandomSample)
-  }
-  finalSDs <- median(sds)
-  return(list(median(multiplicatorForSN), vecOfSDsParam / finalSDs))
-}
 
 
 
@@ -87,10 +67,6 @@ form_matrix_of_likeliks_one_sample <- function(i, j, k, sds, resid, vectorOfCNst
 
 
 
-returnSdsForSampleAndProbe <- function(i, j) {
-  sdToReturn = sdsOfSomaticSamples[j]
-  return(sdToReturn * esimtatedVarianceFromSampleNoise[i] * multiplicator)
-}
 
 
 
@@ -169,7 +145,6 @@ plotFoundCNVs <- function(found_CNVs, toyLogFoldChange, toyBedFile, outputFolder
         plot_st <- max(1,st - length_of_repr)
         plot_fn <- min(length(toyLogFoldChange), fn + length_of_repr)
         png(filename=paste0(outputFolder, "/", paste0(CNV_name_to_write, ".png")), type = "cairo", width = 1536, height = 640)
-        #bitmap(filename=paste0(outputFolder, "/", paste0(CNV_name_to_write, ".png")) ,width = 1024, height = 640, units = "px" )
         
         
         
@@ -178,11 +153,6 @@ plotFoundCNVs <- function(found_CNVs, toyLogFoldChange, toyBedFile, outputFolder
         
         axis(side = 2, at = sqrt(cn_states/2), labels = cn_states)
         abline(v=c(st - plot_st, st - plot_st + fn - st + 1), col="red")
-        #text(x = (st - 2 * plot_st + fn) / 2, y = (max(toyLogFoldChange[st:fn]) + 0.1), pos=ifelse(found_CNVs[s,4] > 2, 3, 1), 
-        #     labels=c(paste("Genes affected:", paste(unique(bedFile[st:fn, 5]), collapse=", " ))), cex=2,
-        #     family = "mono")
-        #legend(x = (st - 2 * plot_st + fn) / 2, y = (max(toyLogFoldChange[st:fn]) + 0.1), 
-        #       legend=c(paste("Genes affected:", paste(unique(bedFile[st:fn, 5]), collapse=", " ))), cex=2)
         
         
         abline(h=sqrt(cn_states/2),lty=2,col=colours,lwd=3)
@@ -427,165 +397,6 @@ FindRobustMeanAndStandardDeviation <- function(x, genders, chrom, modeEstimated 
 
 
 
-returnClustering <- function(minNumOfElemsInCluster) {
-  minNumOfElemsInCluster = as.numeric(minNumOfElemsInCluster)
-  set.seed(100)
-  clustering = rep(0, ncol(normal))
-  
-  numOfElementsInCluster = (minNumOfElemsInCluster)
-  outliersFromClustering = rep(FALSE, ncol(normal))
-  
-  coverageForClustering = sqrt(normal[which(!bedFile[,1] %in% c("chrX","chrY")),])
-  sdsOfRegions <- apply(coverageForClustering, 1, mad)
-  potentiallyPolymorphicRegions <- which(sdsOfRegions > quantile(sdsOfRegions, 0.95) | sdsOfRegions < quantile(sdsOfRegions, 0.05))
-  
-  coverageForClustering = (coverageForClustering[-potentiallyPolymorphicRegions,])
-  
-  coverageForClustering = apply(coverageForClustering, 2, function(x) {runmed(x, 5)})
-  
-  if (nrow(coverageForClustering) > 100000) {
-    coverageForClustering = coverageForClustering[sample(1:nrow(coverageForClustering), 100000),]
-  }
-  
-  
-  if (!is.null(opt$triosFile)) {
-    samplesActuallyPlayingRole = c()
-    for (trioRow in 1:nrow(trios)) {
-      child_number <- which(colnames(coverageForClustering) == trios[trioRow, 1])
-      mother_number  <- which(colnames(coverageForClustering) == trios[trioRow, 2])
-      father_number  <- which(colnames(coverageForClustering) == trios[trioRow, 3])
-      
-      sample_name = paste(trios[trioRow,], collapse="-")
-      
-      if (length(child_number) == 0 | length(father_number) == 0 | length(mother_number) == 0) {
-        next()
-      } else {
-        samplesActuallyPlayingRole = c(samplesActuallyPlayingRole, c(child_number, mother_number, father_number))
-        coverageToReplace = apply(coverageForClustering[,c(child_number, mother_number, father_number)], 1, median)
-        coverageForClustering[,child_number] = coverageToReplace + rnorm(length(coverageToReplace), sd=0.001)
-        coverageForClustering[,mother_number] = coverageToReplace + rnorm(length(coverageToReplace), sd=0.001)
-        coverageForClustering[,father_number] = coverageToReplace + rnorm(length(coverageToReplace), sd=0.001)
-      }
-    }
-  } else {
-    coverageForClustering = (parApply(cl=cl, coverageForClustering, 2, function(x) {runmed(x, 2)}))
-  }
-  #matrixOfDistForMDS = as.matrix(as.dist(1 - cor(coverageForClustering)))
-  matrixOfDistForMDS = as.matrix(dist(t(coverageForClustering), method="manhattan"))
-  
-  fit <- cmdscale(as.dist(matrixOfDistForMDS), k=3, eig=T) # k is the number of dim
-  x <- trimValues(fit$points[,1], 0.01)
-  y <- trimValues(fit$points[,2], 0.01)
-  
-  
-  if (ncol(normal) < 2 * minNumOfElemsInCluster) {
-    print(paste("You ask to clusterise intro clusters of size", minNumOfElemsInCluster, "but size of the cohort is", ncol(normal), "which is not enough. We continue without clustering."))
-    
-    setwd(opt$out)
-    
-    if (!opt$noPlot) {
-      png(filename="clusteringSolution.png", type = "cairo", width=1024, height=1024)
-      plot(x, y, xlab="Coordinate 1", ylab="Coordinate 2", 
-           main="Isometric MDS", type="n")
-      text(x, y, labels = colnames(normal), cex=.7, col=clustering + 1)
-      dev.off()
-    }
-    return(list(clustering, outliersFromClustering))
-  }
-  
-  coordsAfterMDS = t((rbind(x, y)))
-  distMatrix = dist(t((rbind(x, y))))
-  hc <- hclust(distMatrix, method="ward.D")
-  
-  
-  numOfClusters = 1
-  percentage = c()
-  for (numOfClusters in 2:100) {
-    print(numOfClusters)
-    #km = kmeans(distMatrix, centers=numOfClusters, nstart = 25)
-    #percentage = c(percentage, km$betweenss / km$totss)
-    
-    #memb <- km$cluster
-    memb=cutree(hc, k=numOfClusters)
-    if (!opt$noPlot) {
-      plot(coordsAfterMDS, col=memb+1, main=numOfClusters)
-    }
-    numOfObservationsInClusters <- table(memb)
-    centers = matrix(0, nrow=0, ncol=2)
-    sds = matrix(0, nrow=0, ncol=2)
-    robCov = c()
-    for (l in 1:numOfClusters) {
-      if (length(which(memb == l)) > 0.05 * length(memb)) {
-        matrOfMembers = coordsAfterMDS[which(memb == l),]
-        centers = rbind(centers, c(median(matrOfMembers[,1]), median(matrOfMembers[,2])))
-        sds = rbind(sds, c(Qn(matrOfMembers[,1]), Qn(matrOfMembers[,2])))
-        robCov = c(robCov, robust_correlation(Qn, median(matrOfMembers[,1]), median(matrOfMembers[,2]), matrOfMembers[,1], matrOfMembers[,2]))
-      }
-    }
-    sdsEqual = apply(sds, 2, median)
-    robCov = median(robCov)
-    sigma = matrix(c(sdsEqual[1] ** 2, robCov * sdsEqual[1] * sdsEqual[2], robCov * sdsEqual[1] * sdsEqual[2], sdsEqual[2] ** 2), nrow=2)
-    mahalanobisDist <- c()
-    if (length(mahalanobisDist) > 0) {
-      for (l in 1:nrow(centers)) {
-        for (k in (l):nrow(centers)) {
-          if (k > l)
-            mahalanobisDist = c(mahalanobisDist, mahalanobis(centers[l,], centers[k,], cov=sigma))
-        }
-      }
-      mahalanobisToChisq = pchisq(mahalanobisDist, df=2)
-    } else {
-      mahalanobisToChisq = 1
-    }
-    if (sum(numOfObservationsInClusters[numOfObservationsInClusters >= numOfElementsInCluster]) < 0.8 * sum(numOfObservationsInClusters) | min(mahalanobisToChisq) < 0.999) {
-      break
-    }
-  }
-  
-  
-  
-  memb=cutree(hc, k=numOfClusters - 1)
-  numOfObservationsInClusters <- table(memb)
-  clustering = memb
-  
-  significantClusters = which(numOfObservationsInClusters >= numOfElementsInCluster)
-  
-  outliersFromClustering[which(!clustering %in% significantClusters)] = TRUE
-  distMatrix = as.matrix(distMatrix)
-  for (i in 1:length(numOfObservationsInClusters)) {
-    if (numOfObservationsInClusters[i] < numOfElementsInCluster) {
-      for (elem in which(clustering == i)) {
-        minDist = 10**1000
-        closestCluster = significantClusters[1]
-        for (signCluster in significantClusters) {
-          distanceToSignCluster = mean(distMatrix[which(memb == signCluster),elem])
-          if (distanceToSignCluster < minDist) {
-            minDist = distanceToSignCluster
-            closestCluster = signCluster
-          }
-        }
-        clustering[elem] = closestCluster
-      }
-    }
-  }
-  #if (!is.null(opt$triosFile)) {
-  #  clustering[-samplesActuallyPlayingRole] = -1
-  #}
-  
-  
-  setwd(opt$out)
-  if (!opt$noPlot) {
-    
-    png(filename="clusteringSolution.png", type = "cairo", width=1024, height=1024)
-    plot(x, y, xlab="Coordinate 1", ylab="Coordinate 2", 
-         main="Isometric MDS", type="n")
-    text(x, y, labels = row.names(distMatrix), cex=.7, col=clustering + 1)
-    dev.off()
-  }
-  setwd(opt$folderWithScript)
-  
-  return(list(clustering, outliersFromClustering))
-}
 
 
 likelihoodOfTwoVariables <- function(var1, var2, covariance, mean1, mean2, x1, x2, regularization=10) {
@@ -705,25 +516,12 @@ form_matrix_of_likeliks_one_sample_with_cov <- function(i, j, k, sds, resid, cn_
     coordsOfIntermediateValues = coordsOfIntermediateValues[orderOfBedFile,,drop=F]
   } else {
     return(NULL)
-    commonBedFile = matrix(0, nrow=0,ncol=3)
   }
   
   return(list(likeliksOfIntermediateValues,coordsOfIntermediateValues))
 }
 
 
-remapVariants <- function(found_CNVs, toyBedFileAfterCovariance, toyBedFile) {
-  found_CNVs_local = found_CNVs
-  for (k in 1:nrow(found_CNVs_local)) {
-    start = as.numeric(toyBedFile[found_CNVs_local[k,2],2])
-    end = as.numeric(toyBedFile[found_CNVs_local[k,3],3])
-    newStart = min(which(as.numeric(toyBedFileAfterCovariance[,3]) > start))
-    newEnd = max(which(as.numeric(toyBedFileAfterCovariance[,2]) < end))
-    found_CNVs_local[k,2] = newStart
-    found_CNVs_local[k,3] = newEnd
-  }
-  return(found_CNVs_local)
-}
 
 
 medianWithoutHomozygous <- function(x) {

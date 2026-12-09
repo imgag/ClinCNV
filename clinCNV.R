@@ -251,9 +251,6 @@ if (opt$onlyTumor) {
 }
 
 
-#no_cores <- min(detectCores() - 1, as.numeric(opt$numberOfThreads))
-#cl<-makeCluster(no_cores, type="FORK")
-#registerDoParallel(cl)
 
 
 cl = NULL
@@ -304,7 +301,6 @@ if (length(whichBedIsNA) > 0)
   bedFile = bedFile[-whichBedIsNA,]
 
 normal <- ReadFileFast(opt$normal, header=T)
-#colnames(normal) = c("chr","start","end", 1:(ncol(normal) - 3))
 colnames(normal) = cutX(colnames(normal))
 if (!startsWith(normal[,1], "chr") & !opt$colNum == 1)
   normal[,1] <- paste0("chr", normal[,1])
@@ -608,8 +604,6 @@ if (length(regionsToFilerOutOn)>0) {
 }
 outputQCFailed = F
 
-#print("These regions will be filtered out:")
-#print(bedPositionsThatWillBeFiltered)
 
 if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
   if (frameworkOff == "offtarget") {
@@ -728,11 +722,6 @@ if (framework == "germline") {
   }
   
   for (cluster in unique(clustering)) {
-    #if (cluster == -1) {
-    #  print(paste("Samples from trio mode that are presented in trios.txt but do not have a full family in file", opt$normal , "will be excluded."))
-    #  print(colnames(normal)[which(clustering == -1)])
-    #  next
-    #}
     
     
 
@@ -756,7 +745,6 @@ if (framework == "germline") {
     
     
     
-    #clusterExport(cl, c('EstimateModeSimple', 'bedFile', 'genderOfSamples', "lehmanHodges", 'Qn'))
     
     
     polymorphicRegions = NULL
@@ -783,7 +771,6 @@ if (framework == "germline") {
     
     autosomes <- which(!bedFile[,1] %in% c("chrX", "chrY", "X", "Y"))
     
-    #medians <- parSapply(cl=cl, 1:nrow(coverage), function(i) {EstimateModeSimple(coverage[i,], bedFile[i,1], FindRobustMeanAndStandardDeviation)})
     print(paste("We start estimation of parameters of germline cohort. It may take some time. Cluster of samples being analysed:", cluster, Sys.time()))
     mediansAndSds = calculateLocationAndScale(bedFile, coverage, genderOfSamples, autosomes)
     coverage.normalised = sweep(coverage, 1, mediansAndSds[[1]][,1] + 10**-40, FUN="/")
