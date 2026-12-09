@@ -81,4 +81,4 @@ Rscript clinCNV.R --normal sim40/tumor_normal/normal.cov --tumor sim40/tumor_nor
 python3 helper_scripts/benchmark_report.py --sim sim40 --res res40 --out doc/benchmark --notes doc/benchmark/findings.md
 ```
 
-The tumor-normal run took ~45 min split over 4 processes (58k targets, 40 pairs).
+The tumor-normal run takes ~5 min split over 4 processes (58k targets, 40 pairs) since the somatic speedup.

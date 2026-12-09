@@ -255,8 +255,8 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
   }
   
   allPotentialPurities <- unique(purities)
-  penaltyForHigherCN = opt$pnealtyHigherCopy
-  penaltyForHigherCNoneTile = opt$pnealtyHigherCopyOneSegment
+  penaltyForHigherCN = opt$penaltyHigherCopy
+  penaltyForHigherCNoneTile = opt$penaltyHigherCopyOneSegment
   clonalityForChecking = opt$clonalityForChecking
   print(paste("Work on actual calling started.", Sys.time()))
   

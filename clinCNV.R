@@ -119,8 +119,8 @@ option_list = list(
   make_option("--visulizationIGV", action="store_true", default=T, 
               help="if you dont need IGV tracks as output, specify this flag (as printing out IGV tracks slows down the program)"),  
   
-  make_option("--clonePenalty", type="integer", default=300, 
-              help="penalty for each additional clone (if you feel that you have some false positive clones, increase this value from default 300)"),  
+  make_option("--clonePenalty", type="integer", default=100, 
+              help="penalty for each additional clone (if you feel that you have some false positive clones, increase this value from default 100; it was 300 before 2026-12)"),  
   
   make_option("--purityStep", type="double", default=2.5, 
               help="step of purity we investigate (from 5% to 100% with the step you specify, default=2.5)", metavar="number"),  
@@ -158,11 +158,17 @@ option_list = list(
   make_option("--notComplexTumor", action="store_true", default=F, 
               help="Sometimes some CNAs happen in the same region twice and leave the signature unrecognizable by simple models. Specify this flag if you don't want the 2nd CNAs to be recognized by ClinCNV."),  
   
-  make_option("--pnealtyHigherCopy", type="double", default=1, 
+  make_option("--penaltyHigherCopy", type="double", default=1, 
               help="How big should be penalty for higher copy? This is penalty for each additional copy, one per CNV. (smaller values: more big copy-number allowed, lower clonal cancer cell fraction)"),  
   
-  make_option("--pnealtyHigherCopyOneSegment", type="double", default=0.01, 
+  make_option("--penaltyHigherCopyOneSegment", type="double", default=0.003, 
               help="How big should be penalty for higher copy? This is penalty for each additional copy, one per region in CNV. (smaller values: more big copy-number allowed, lower clonal cancer cell fraction)"),  
+  
+  make_option("--pnealtyHigherCopy", type="double", default=NA, 
+              help="deprecated misspelled alias of --penaltyHigherCopy"),  
+  
+  make_option("--pnealtyHigherCopyOneSegment", type="double", default=NA, 
+              help="deprecated misspelled alias of --penaltyHigherCopyOneSegment"),  
   
   make_option("--par", type="character", default="NO", 
               help="coordinates of chrX paralogous regions (format chrX:60001-2699520;chrX:154931044-155260560 )"),  
@@ -202,6 +208,9 @@ opt = parse_args(opt_parser);
 # --minimumPurity and --minimumClone accept a fraction (<= 1) or a percent (> 1); internally both are percents
 if (opt$minimumPurity <= 1) opt$minimumPurity = 100 * opt$minimumPurity
 if (opt$minimumClone <= 1) opt$minimumClone = 100 * opt$minimumClone
+# old misspelled flags still work
+if (!is.na(opt$pnealtyHigherCopy)) opt$penaltyHigherCopy = opt$pnealtyHigherCopy
+if (!is.na(opt$pnealtyHigherCopyOneSegment)) opt$penaltyHigherCopyOneSegment = opt$pnealtyHigherCopyOneSegment
 opt$folderWithScript = normalizePath(opt$folderWithScript)
 print(paste("We run script located in folder" , opt$folderWithScript, ". Please, specify ABSOLUTE paths, relative paths do not work for every machine. If everything crashes, please, check the correctness of this path first."))
 
