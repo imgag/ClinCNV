@@ -333,7 +333,12 @@ somaticCalling <- function(matrixOfLogFold) {
                   statesBAFIsUsed = whereThisBAFIsUsed[[j]]
                   sumsOfLikeliks[,statesBAFIsUsed] = sumsOfLikeliks[,statesBAFIsUsed] + likeliksOfExpectedBAFs[,j]
                 }
-                matrixOfBAFLikeliks[assignedPositions,] = -2 * log(sumsOfLikeliks / rep(lengthOfPositions, each=length(assignedPositions)))
+                # Mixture with equal weights over the DISTINCT expected BAFs of a state: each distinct BAF is added once
+                # above, so divide by their number. Dividing by lengthOfPositions (which counts a repeated BAF twice, as in
+                # balanced states like 1/1) halved the likelihood of balanced states, i.e. penalised normal by 2*log(2)
+                # per SNV and favoured subclonal LOH.
+                numberOfDistinctBAFs <- sapply(whichPUsedForAllStates, function(expectedBAFs) {length(unique(expectedBAFs))})
+                matrixOfBAFLikeliks[assignedPositions,] = -2 * log(sumsOfLikeliks / rep(numberOfDistinctBAFs, each=length(assignedPositions)))
               }
               #for (i in 1:nrow(bAlleleFreqsTumorToy)) {
               #  closestBedRegion = closestBedRegionsToy[i]
