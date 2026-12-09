@@ -103,7 +103,7 @@ Rscript clinCNV.R --normal sim40/tumor_normal/normal.cov --tumor sim40/tumor_nor
   --pair sim40/tumor_normal/pairs.txt --bafFolder sim40/tumor_normal/bafs --bed sim40/bed.bed --out res40 --hg38 --folderWithScript $PWD
 python3 helper_scripts/benchmark_report.py --sim sim40 --res res40 --out doc/benchmark --notes doc/benchmark/findings.md \
   --baseline res40_earliest --baseline-label "earliest version" --label "current version" \
-  --tumor-only res40_to
+  --tumor-only "res40_to=tumor-only, normal background" --tumor-only "res40_tt=tumor-only, tumor background"
 ```
 
 `res40_to` is the same 40 tumors in tumor-only mode, with the 40 normals as background:
@@ -115,6 +115,9 @@ cp sim40/tumor_normal/bafs/*_T.tsv sim40to/bafs/
 Rscript clinCNV.R --normal sim40to/normal.cov --onlyTumor --bafFolder sim40to/bafs \
   --bed sim40/bed.bed --out res40_to --hg38 --folderWithScript $PWD
 ```
+
+`res40_tt` uses the tumors alone as their own background (`--normal sim40/tumor_normal/tumor.cov`,
+same BAF folder, `--out res40_tt`).
 
 `--baseline` adds a side-by-side table and plot for another ClinCNV version run on the
 same data; `res40_earliest` is commit `27cb0dd` (the code when this repository was
