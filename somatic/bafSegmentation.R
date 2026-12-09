@@ -376,7 +376,7 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
   mergedData <- (mergeClustersCloseToEachOther(mod$parameters$mean, mod$parameters$pro))
   if (ncol(mergedData) > 1) {
     mergedData <- mergedData[,order(mergedData[1,])]
-    if (sum(mergedData[2,2:col(mergedData)]) > 0.1) {
+    if (sum(mergedData[2,2:ncol(mergedData)]) > 0.1) {
       print("For deletions:")
       print(mergedData)
       print("PURITY:")
@@ -386,7 +386,7 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
       else 
         print(estimatePurity("del", mergedData[1,1]))
     }
-    if (sum(mergedData[2,2:col(mergedData)]) > 0.2 & purDel > 0.5) {
+    if (sum(mergedData[2,2:ncol(mergedData)]) > 0.2 & purDel > 0.5) {
       purDup = purDel
     }
   }
@@ -406,7 +406,7 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
   mergedData <- (mergeClustersCloseToEachOther(mod$parameters$mean, mod$parameters$pro))
   if (ncol(mergedData) > 1) {
     mergedData <- mergedData[,order(mergedData[1,])]
-    if (sum(mergedData[2,2:col(mergedData)]) > 0.1) {
+    if (sum(mergedData[2,2:ncol(mergedData)]) > 0.1) {
       print("For duplications:")
       print(mergedData)
       print("PURITY:")
