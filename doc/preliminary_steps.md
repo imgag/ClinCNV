@@ -111,52 +111,32 @@ Then you need to **merge** your ".cov" files into one table. To do this, you can
 
 ## B-allele frequency for Somatic framework
 
-B-allele frequency extraction works in 2 steps - first, you extract high quality positions from your `.vcf` file from the normal sample, then you calculate coverage of this position in your tumor sample using BAF file obtained at previous step. No variant calling for tumor samples is required.
-
-You should perform standard germline variant calling on you normal sample and get `.vcf` as output. `.vcf` files may differ - so you may need to slightly change the script.
-
-The format of `baf` files should be:
+B-allele frequencies (BAFs) are measured at SNVs that are heterozygous in the normal sample (tumor-normal), or at a panel of common germline SNPs (tumor-only). The format of a `baf` file is (no header, file extension `.tsv`, file named after the sample):
 
 ```
 chrI[char, "chr" is a prefix] \t startCoord[int] \t endCoord[int] \t uniqueID[char, can be used as chrom + coord merged] \t frequencyOfAltAllele[real from 0 to 1] \t coverageDepthOfThisPosition[int] \n
 ```
 
-and the file extension should be (confusingly) `.tsv`.
-
-We use `GSvar` format for keeping records of variants, however, most of the researchers use `vcf`. The extraction of variants from `vcf` is a bit longer.
-
-The script that prepares BAF from `vcf` or gzipped `vcf` is located in `helper_scripts` folder and is called `baf_extractor.py`. Your `vcf` should containd `DP` field, `GT` and `AO` or `AF`. If the number of reads (or percentage) is coded differently, you should modify `baf_extractor.py` manually (just change the names of fields). To run it and to get BAF file for normal sample you should use the command:
+`helper_scripts/baf_extractor.py` writes these files from the VCF of any common variant caller (it finds the allele counts in `AD`, `RO`/`AO`, Strelka2 tier counts, `DP4`, `AF` x `DP` and other fields), counts the tumor straight from its BAM if you like, and writes an IGV track for every BAF file:
 
 ```
-VCF=PATH_TO_YOUR_VCF
-outputOnTargetNormTmp=TEMPORARY_FILE.tsv
-outputOnTargetNorm=FINAL_TSV_FILE_WITH_NORMAL_BAFS.tsv
-bafExtractor=PATH_TO_BAF_EXTRACTOR_PY
-
-python $bafExtractor  $VCF $outputOnTargetNormTmp "40"
-grep "^[^#]" $outputOnTargetNormTmp | awk -F'\t' '(length($4) == 1) && (length($5) == 1) {print $1 "\t" $2 "\t" $3 "\t" $1 "_" $2 "\t" $(NF-1) "\t" $NF}' > $outputOnTargetNorm
+# tumor-normal
+python3 baf_extractor.py pair --normal-vcf Normal1.vcf.gz --tumor-bam Tumor1.bam \
+    --normal-out bafs/Normal1.tsv --tumor-out bafs/Tumor1.tsv
+# tumor-only, with a panel of common SNPs built once from gnomAD
+python3 baf_extractor.py tumor-only --panel common_snps_GRCh38.tsv.gz --tumor-bam Tumor1.bam --out bafs/Tumor1.tsv
 ```
 
-"40" in line with `$bafExtractor` denotes the minimum quality of the variant. Higher is better, but you'll get less variants.
+All modes, the supported callers, how to use somatic VCFs and how to build the hg19 and GRCh38 panels are described in [baf_extraction.md](baf_extraction.md).
 
-Having this file, we can calculate `baf` file for tumor:
+With [ngs-bits](https://github.com/imgag/ngs-bits) you can also annotate the normal's VCF with the read counts of each BAM (do this for both tumor and normal):
 
 ```
-outputOnTargetTumorTmp=TEMPORARY_TUMOR_FILE_WITH_DIFFERENT_FILE_NAME.tsv
-outputOnTargetTumor=OUTPUT_TUMOR_FILE.tsv
-BAM=PATH_TO_BAM
-
-VariantAnnotateFrequency -in $outputOnTargetNormTmp -bam $BAM -out $outputOnTargetTumorTmp -depth
-grep "^[^#]" $outputOnTargetTumorTmp | awk -F'\t' '(length($4) == 1) && (length($5) == 1) {print $1 "\t" $2 "\t" $3 "\t" $1 "_" $2 "\t" $(NF-1) "\t" $NF}' > $outputOnTargetTumor
-rm $outputOnTargetTumorTmp
-rm $outputOnTargetNormTmp
+VariantAnnotateFrequency -in $normalSample.vcf -bam $sample.bam -out $sample.annotated.tsv -depth
+grep "^[^#]" $sample.annotated.tsv | awk -F'\t' '(length($4) == 1) && (length($5) == 1) {print $1 "\t" $2 "\t" $3 "\t" $1 "_" $2 "\t" $(NF-1) "\t" $NF}' > $sample.tsv
 ```
 
 We put all the `baf` files into a separate folder (mixing tumor and normal together). This folder should be kept in a private storage and may be removed after the analysis finished.
-
-
-
-
 
 
 
