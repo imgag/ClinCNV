@@ -102,7 +102,18 @@ python3 helper_scripts/simulate_cohorts.py --out sim40 --cohorts tumor_normal --
 Rscript clinCNV.R --normal sim40/tumor_normal/normal.cov --tumor sim40/tumor_normal/tumor.cov \
   --pair sim40/tumor_normal/pairs.txt --bafFolder sim40/tumor_normal/bafs --bed sim40/bed.bed --out res40 --hg38 --folderWithScript $PWD
 python3 helper_scripts/benchmark_report.py --sim sim40 --res res40 --out doc/benchmark --notes doc/benchmark/findings.md \
-  --baseline res40_earliest --baseline-label "earliest version" --label "current version"
+  --baseline res40_earliest --baseline-label "earliest version" --label "current version" \
+  --tumor-only res40_to
+```
+
+`res40_to` is the same 40 tumors in tumor-only mode, with the 40 normals as background:
+
+```
+mkdir -p sim40to/bafs
+paste sim40/tumor_normal/normal.cov <(cut -f4- sim40/tumor_normal/tumor.cov) > sim40to/normal.cov
+cp sim40/tumor_normal/bafs/*_T.tsv sim40to/bafs/
+Rscript clinCNV.R --normal sim40to/normal.cov --onlyTumor --bafFolder sim40to/bafs \
+  --bed sim40/bed.bed --out res40_to --hg38 --folderWithScript $PWD
 ```
 
 `--baseline` adds a side-by-side table and plot for another ClinCNV version run on the
