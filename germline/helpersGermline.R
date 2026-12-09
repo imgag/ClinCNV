@@ -426,15 +426,34 @@ returnTreeForCorrelation <- function(coverage.normalised.local, sdsOfGermlineSam
   minLength = rep(-1, nrow(coverage.normalised.local))
   maxLength = rep(-1, nrow(coverage.normalised.local))
   
-  for (i in 2:nrow(coverageNormalisedBySds)) {
-    if (bedFileFilteredTmp[i,1] %in% c("chrX","chrY")) next
-    if (bedFileFilteredTmp[i,1] == bedFileFilteredTmp[i-1,1]) {
-      covariancesClose[i - 1] = correlationMatrixForPairedLikelik(coverageNormalisedBySds[(i-1),], coverageNormalisedBySds[i,], sdsOfProbes[i-1], sdsOfProbes[i])[1,2]
-      distnacesClose[i - 1] = bedFileFilteredTmp[i,2] - bedFileFilteredTmp[i-1,3] + 1
-      sumOfLengths[i-1] = bedFileFilteredTmp[i,3] - bedFileFilteredTmp[i,2] + bedFileFilteredTmp[i - 1,3] - bedFileFilteredTmp[i-1,2]
-      minLength[i-1] = min(bedFileFilteredTmp[i,3] - bedFileFilteredTmp[i,2], bedFileFilteredTmp[i - 1,3] - bedFileFilteredTmp[i-1,2])
-      maxLength[i-1] = max(bedFileFilteredTmp[i,3] - bedFileFilteredTmp[i,2], bedFileFilteredTmp[i - 1,3] - bedFileFilteredTmp[i-1,2])
-    }
+  # Vectorised version of the former loop over neighbouring regions (same values): for each
+  # region i on an autosome whose left neighbour i-1 is on the same chromosome, compute the
+  # robust correlation of the pair (robust_correlation_short() with Qn, row-wise) and the
+  # distance / lengths used as predictors.
+  chroms = bedFileFilteredTmp[,1]
+  starts = bedFileFilteredTmp[,2]
+  ends = bedFileFilteredTmp[,3]
+  if (nrow(coverageNormalisedBySds) > 1) {
+    candidates = 2:nrow(coverageNormalisedBySds)
+    pairs = candidates[!chroms[candidates] %in% c("chrX","chrY") & chroms[candidates] == chroms[candidates - 1]]
+  } else {
+    pairs = c()
+  }
+  if (length(pairs) > 0) {
+    left = pairs - 1
+    square_root_of_two <- sqrt(2)
+    first_component = coverageNormalisedBySds[left,,drop=F] / (square_root_of_two * sdsOfProbes[left])
+    second_component = coverageNormalisedBySds[pairs,,drop=F] / (square_root_of_two * sdsOfProbes[pairs])
+    var_of_u = parallelApply(first_component + second_component, 1, Qn) ** 2
+    var_of_v = parallelApply(first_component - second_component, 1, Qn) ** 2
+    rm(first_component, second_component)
+    correlations = (var_of_u - var_of_v) / (var_of_u + var_of_v + 10**-10)
+    correlations[which(sdsOfProbes[left] == 0 | sdsOfProbes[pairs] == 0)] = 0
+    covariancesClose[left] = correlations
+    distnacesClose[left] = starts[pairs] - ends[left] + 1
+    sumOfLengths[left] = ends[pairs] - starts[pairs] + ends[left] - starts[left]
+    minLength[left] = pmin(ends[pairs] - starts[pairs], ends[left] - starts[left])
+    maxLength[left] = pmax(ends[pairs] - starts[pairs], ends[left] - starts[left])
   }
   
   trainingDataset <- as.data.frame(cbind(covariancesClose, distnacesClose, sumOfLengths, minLength, maxLength))
@@ -558,7 +577,7 @@ calculateLocationAndScale <- function(bedFile, coverage, genderOfSamples, autoso
     }
     #clusterExport(cl=cl, varlist=c("whichSamplesUsed", "medianWithoutHomozygous", "EstimateModeSimple"))
     if (!polymorphic) {
-      medians <- apply(coveragesToDealWith[,whichSamplesUsed,drop=F], 1, medianWithoutHomozygous)
+      medians <- parallelApply(coveragesToDealWith[,whichSamplesUsed,drop=F], 1, medianWithoutHomozygous)
     } else {
       medians <- apply(coveragesToDealWith[,whichSamplesUsed,drop=F], 1, EstimateModeSimpleCov)
     }
@@ -597,7 +616,7 @@ calculateLocationAndScale <- function(bedFile, coverage, genderOfSamples, autoso
     coveragesToDealWithStandardized = coveragesToDealWith[,whichSamplesUsed,drop=F]
     coveragesToDealWithStandardized <- sweep(coveragesToDealWithStandardized, 2, sdsOfGermlineSamplesTmp[whichSamplesUsed], FUN="/")
     
-    QNs <- parApply(cl=cl, coveragesToDealWithStandardized, 1, Qn)
+    QNs <- parallelApply(coveragesToDealWithStandardized, 1, Qn)
     if (chrom == "chrX") {
       medianOfSdsForAllProbes = median(sdsResults[autosomes])
       medianOfSdsForX = median(QNs)
@@ -665,7 +684,7 @@ returnClustering2 <- function(minNumOfElemsInCluster) {
       }
     }
   } else {
-    coverageForClustering = (parApply(cl=cl, coverageForClustering, 2, function(x) {runmed(x, 3)}))
+    coverageForClustering = (parallelApply(coverageForClustering, 2, function(x) {runmed(x, 3)}))
   }
   #matrixOfDistForMDS = as.matrix(as.dist(1 - cor(coverageForClustering)))
   #matrixOfDistForMDS = as.matrix(1 - cor(coverageForClustering, method="spearman"))

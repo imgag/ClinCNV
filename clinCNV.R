@@ -257,13 +257,10 @@ if (opt$onlyTumor) {
 
 
 
-cl = NULL
-
+# Start the parallel backend (see startParallelBackend() in generalHelpers.R). If the cluster
+# can not be started, cl stays NULL and everything runs sequentially with the same results.
 print("START cluster allocation.")
-no_cores <- min(detectCores() - 1, as.numeric(opt$numberOfThreads))
-cl = makeCluster(no_cores, type="FORK")
-registerDoParallel(cl)
-print("Cluster allocated.")
+cl = startParallelBackend(opt$numberOfThreads)
 print("END cluster allocation.")
 
 ### READING DATA
@@ -822,7 +819,10 @@ if (framework == "germline") {
       source(paste0(opt$folderWithScript, "/germline/germlineSolver.R"),local=TRUE)
     }
   }
-  if (framework == "germline" | !is.null(opt$triosFile)) quit()
+  if (framework == "germline" | !is.null(opt$triosFile)) {
+    stopParallelBackend()
+    quit()
+  }
 }
 
 
@@ -861,3 +861,5 @@ for (cluster in unique(clustering)) {
 }
 
 
+
+stopParallelBackend()

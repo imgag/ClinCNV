@@ -65,7 +65,15 @@ if (!is.null(polymorphicRegions)) {
 superRecallThreshold = opt$superRecall
 
 print(paste("Calling started", Sys.time()))
-for (sam_no in 1:ncol(coverage.normalised)) {
+# Calling of germline samples. Samples are independent, so with a cluster they are called in
+# parallel, one forked process per sample (see parallelLapply() in generalHelpers.R).
+# The loop body is kept as an unevaluated expression and run in this environment for one
+# sample at a time, so it behaves exactly as the former sequential loop over all samples
+# (same variables, `next` still skips a sample). It is byte-compiled once here; otherwise R's
+# JIT would compile the large loop again for every sample.
+solverEnvironment = environment()
+germlineSampleCalling <- compiler::compile(quote(
+for (sam_no in samplesOfThisJob) {
   
   outputQCFailed = T
   
@@ -550,5 +558,18 @@ for (sam_no in 1:ncol(coverage.normalised)) {
   found_CNVs_total[which(is.na(found_CNVs_total[,9]) | found_CNVs_total[,9] == "na"),9] = "" 
   write.table(found_CNVs_total, file = fileToOut, quote=F, row.names = F, sep="\t", append = T)
 }
+), env = solverEnvironment)
+
+callGermlineSample <- function(sampleNumber) {
+  assign("samplesOfThisJob", sampleNumber, envir = solverEnvironment)
+  eval(germlineSampleCalling, envir = solverEnvironment)
+  return(TRUE)
+}
+removePartialSampleOutput <- function(sampleNumber) {
+  unlink(paste0(folder_name, colnames(coverage.normalised)[sampleNumber]), recursive = T)
+}
+samplesCalled = parallelLapply(1:ncol(coverage.normalised), callGermlineSample, beforeRetry = removePartialSampleOutput)
+setwd(opt$folderWithScript)
+print(paste("Calling finished", Sys.time()))
 
 
