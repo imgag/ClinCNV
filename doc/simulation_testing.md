@@ -49,13 +49,19 @@ copy of the BAF folder per process, ClinCNV writes into it).
 | cohort | events found | CN correct | target precision | clonality MAE |
 |---|---|---|---|---|
 | germline (25) | 89/89 | 100% | 1.000 | - |
-| tumor-normal (25 pairs) | 578/595 | 94% | 0.786 | 0.039 |
-| tumor-only (25 + 25 background) | 677/726 | 93% | 0.698 | 0.061 |
+| tumor-normal (25 pairs) | 577/595 | 97% | 0.786 | 0.018 |
+| tumor-only (25 + 25 background) | 676/726 | 95% | 0.995 | 0.042 |
 
-Purity/clonality, tumor-normal: the main clone is found within 0.025 in 24 of
-25 tumors, but every one of the 16 single-clone tumors is reported with a
-second clonality (9 within 0.05 of the true one, e.g. 0.425 + 0.4 for 0.42; 7
-elsewhere). In 4 of 9 two-clone tumors the subclone is missed. One pair (TN17)
-gets genome-wide false LOH at clonality 0.1. Tumor-only: every male tumor gets
-false whole-chrX/chrY calls, and purities 0.8-0.85 come out as 0.775. See the
-pull request that added this file for the suspected causes.
+Tumor-normal purity/clonality: the main clone is within 0.025 of the truth in
+25/25 tumors, and all 16 single-clone tumors are reported with exactly one
+clone. In 4 of 9 two-clone tumors the subclone is missed or misplaced
+(e.g. 0.484 called as 0.25). One pair (TN17, clones 0.457 and 0.204) still gets
+whole-arm LOH at clonality 0.1 on most arms (precision 0.155); this is open.
+
+Tumor-only: purities 0.80-0.83 are now reported as 0.8-0.825, and male chrX/chrY
+are no longer called. Subclones below ~0.26 are often missed.
+
+Before the fixes in the pull request after #4 (min. 2 clones, male BAF baseline,
+homdels capped at purity 0.775, ...) the numbers were: tumor-normal CN correct
+94%, clonality MAE 0.039, every single-clone tumor with a spurious second
+clone; tumor-only precision 0.698.
