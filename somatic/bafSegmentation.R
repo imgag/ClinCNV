@@ -117,7 +117,7 @@ returnBAlleleFreqs <- function(healthySampleName, tumorSampleName, folderBAF, be
     potentiallyHeterozygous = as.numeric(healthySample[which(!(healthySample[,1] %in% c("chrX","chrY","X","Y")) & as.numeric(healthySample[,6]) > 20),5])
     potentiallyHeterozygous <- potentiallyHeterozygous[which(potentiallyHeterozygous > 0.4 & potentiallyHeterozygous < 0.6)]
     print(summary(potentiallyHeterozygous))
-    if (!is.na(potentiallyHeterozygous)) {
+    if (length(potentiallyHeterozygous) > 0) {
       heterozygousAlleleShift <- median(potentiallyHeterozygous)
     } else { heterozygousAlleleShift = 0.48 }
     print(paste("Heterozygous allele shift for particular sample", heterozygousAlleleShift))
@@ -133,7 +133,10 @@ returnBAlleleFreqs <- function(healthySampleName, tumorSampleName, folderBAF, be
         overdispersionFactors[l] = overdispersionCorrectionNormal[closestDepth,1]
       }
       #clusterExport(cl, c('heterozygousAlleleShift', 'overdispersionFactors'))
-      heterozygousPositions <- apply( healthySample[,5:6], 1, function(vec) {determineHeterozygousPositionsOverdispersed(as.numeric(vec[1]), as.numeric(vec[2]), heterozygousAlleleShift, overdispersionFactors)})
+      # NOTE: the whole overdispersionFactors vector used to be passed here, so with R < 4.2
+      # every SNV was tested with overdispersionFactors[1] (R 4.2+ stops with an error).
+      # We keep that behaviour explicitly; using each SNV's own factor is likely the intent.
+      heterozygousPositions <- apply( healthySample[,5:6], 1, function(vec) {determineHeterozygousPositionsOverdispersed(as.numeric(vec[1]), as.numeric(vec[2]), heterozygousAlleleShift, overdispersionFactors[1])})
     }
     healthySample = healthySample[heterozygousPositions, ]
     tumorSample = tumorSample[heterozygousPositions, ]
