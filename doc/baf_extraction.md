@@ -68,6 +68,8 @@ Without a matched normal, BAFs are measured at the sites of a panel of common ge
 python3 baf_extractor.py tumor-only --panel common_snps_GRCh38.tsv.gz --tumor-bam Tumor1.bam --out bafs/Tumor1.tsv
 ```
 
+With a genome-wide panel, add `--bed targets.bed` (and `--padding`, default 100 bp) to use only the panel SNVs in your target regions.
+
 `--tumor-vcf` works too, but a VCF only has the sites the caller reported, so homozygous-reference sites are usually missing; a gVCF or a VCF genotyped at the panel sites (for example `bcftools mpileup -T panel_sites`) avoids that. The BAM is the better input.
 
 ### Building the panels

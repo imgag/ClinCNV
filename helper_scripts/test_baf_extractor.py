@@ -188,6 +188,9 @@ class Panel(Tmp):
         out = os.path.join(self.d, "T.tsv")
         be.main(["tumor-only", "--panel", panel, "--tumor-vcf", tumor, "--out", out])
         self.assertEqual([(r[1], r[4], r[5]) for r in read_baf(out)], [("100", "0.7500", "40"), ("200", "0.0000", "25")])
+        bed = self.write("t.bed", "chr1\t150\t250\n")
+        be.main(["tumor-only", "--panel", panel, "--tumor-vcf", tumor, "--out", out, "--bed", bed, "--padding", "0"])
+        self.assertEqual([r[1] for r in read_baf(out)], ["200"])
 
 
 try:

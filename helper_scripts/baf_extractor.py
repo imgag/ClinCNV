@@ -595,7 +595,10 @@ def run_tumor_only(args) -> None:
     if not args.tumor_vcf and not args.tumor_bam:
         die("tumor-only mode needs --tumor-vcf or --tumor-bam")
     panel = read_panel(args.panel)
-    log("%s: %d panel SNVs" % (args.panel, len(panel)))
+    if args.bed:
+        targets = TargetRegions(args.bed, args.padding)
+        panel = [site for site in panel if targets.contains(site[0], site[1])]
+    log("%s: %d panel SNVs%s" % (args.panel, len(panel), " in the targets" if args.bed else ""))
     if args.tumor_bam:
         counter = BamCounter(args.tumor_bam, args.reference, args.min_mapq, args.min_baseq)
         counts = counter.count(panel)
@@ -774,6 +777,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tumor-vcf", help="tumor VCF (only reported sites can be written)")
     p.add_argument("--tumor-sample", help="tumor sample column")
     p.add_argument("--out", required=True, help="output <tumor>.tsv")
+    p.add_argument("--bed", help="use only panel SNVs in these target regions")
+    p.add_argument("--padding", type=int, default=100, help="padding around BED regions [100]")
     add_count_options(p)
     add_filter_options(p, qual=False)
     add_bam_options(p)
