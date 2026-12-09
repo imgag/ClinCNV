@@ -81,7 +81,17 @@ Recommended source: the **af-only-gnomad** sites VCFs of the GATK somatic resour
 | GRCh38 | `https://storage.googleapis.com/gatk-best-practices/somatic-hg38/af-only-gnomad.hg38.vcf.gz` | 3.2 GB |
 | hg19 / GRCh37 | `https://storage.googleapis.com/gatk-best-practices/somatic-b37/af-only-gnomad.raw.sites.vcf` | 14 GB, uncompressed |
 
-(`gs://gatk-best-practices/...` with gsutil.) The b37 file names chromosomes `1`, `2`, ...; the panel is written with `chr1`, `chr2`, ... like hg19 (coordinates of chr1-22, X and Y are the same in b37 and hg19). The files can be streamed, no need to keep them:
+(`gs://gatk-best-practices/...` with gsutil.) The b37 file names chromosomes `1`, `2`, ...; the panel is written with `chr1`, `chr2`, ... like hg19 (coordinates of chr1-22, X and Y are the same in b37 and hg19).
+
+The quickest way is [`helper_scripts/build_snp_panels.sh`](../helper_scripts/build_snp_panels.sh), which builds both panels in parallel (about 10 minutes on a fast connection) and stores nothing large:
+
+```
+helper_scripts/build_snp_panels.sh panels                            # genome-wide, AF >= 0.01
+helper_scripts/build_snp_panels.sh panels 0.05                       # other minimum AF
+helper_scripts/build_snp_panels.sh panels 0.01 hg19.bed GRCh38.bed   # only your targets
+```
+
+It writes `panels/common_snps_af<MIN_AF>_hg19.tsv.gz` and `panels/common_snps_af<MIN_AF>_GRCh38.tsv.gz`. The same with `build-panel` directly, streaming the files:
 
 ```
 curl -s https://storage.googleapis.com/gatk-best-practices/somatic-hg38/af-only-gnomad.hg38.vcf.gz \

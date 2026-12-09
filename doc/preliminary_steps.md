@@ -6,7 +6,7 @@ We use [`ngs-bits`](https://github.com/imgag/ngs-bits) library for our prelimina
 
 We do not provide *out of the box* solution for files generation since the information about paths to bams and samples pairing and enrichment system is usually stored in different table formats and, e.g., assuming that all the `.bam` files that you want to use for the single analysis (which means samples sequenced with the same enrichment kit, approximately same coverage and better in the same laboratory) will be located in the same folder is not realistic. The same with tumor-normal pairing information - some people use prefixes or suffixes, some not. Instead, we provide the commands that should be used for each sample separately. You may integrate these commands and your table database into your custom scripts. 
 
-For **somatic** framework (tumor-normal pairs) we would recommend to try `ClinCNV` with coverages only first and then attach `baf` files functionality since this step is more complicated to generate the input files. Check the results first, and then, if you see it promising, proceed with `baf` files.
+For **somatic** framework (tumor-normal pairs and tumor-only) we would recommend to try `ClinCNV` with coverages only first and then add `baf` files. Check the results first, and then, if you see it promising, make the `baf` files with `helper_scripts/baf_extractor.py` as described [below](#b-allele-frequency-for-somatic-framework) and in [baf_extraction.md](baf_extraction.md).
 
 
 # Files you should have before CNV analysis
@@ -25,7 +25,7 @@ Depending on your goal, you may want to extract:
 
 * off-target read coverage (has to be supported by off-target `.bed` file, generation of such file from on-target `.bed` file will be explained below, also has to be annotated with GC) may be used in all the frameworks, but is mainly beneficial for **somatic**, should not be calculated for WGS sequencing
 
-* B-allele frequency files (for **somatic** framework)
+* B-allele frequency files (for **somatic** framework), made with `helper_scripts/baf_extractor.py` from VCF or BAM files, see [below](#b-allele-frequency-for-somatic-framework)
 
 * text files with comma separated sample IDs where each line contains IDs of child, mother, father _(order is important)_ for **trio** framework
 
@@ -123,8 +123,15 @@ chrI[char, "chr" is a prefix] \t startCoord[int] \t endCoord[int] \t uniqueID[ch
 # tumor-normal
 python3 baf_extractor.py pair --normal-vcf Normal1.vcf.gz --tumor-bam Tumor1.bam \
     --normal-out bafs/Normal1.tsv --tumor-out bafs/Tumor1.tsv
-# tumor-only, with a panel of common SNPs built once from gnomAD
-python3 baf_extractor.py tumor-only --panel common_snps_GRCh38.tsv.gz --tumor-bam Tumor1.bam --out bafs/Tumor1.tsv
+# tumor-only, with a panel of common SNPs built once from gnomAD (next paragraph)
+python3 baf_extractor.py tumor-only --panel panels/common_snps_af0.01_GRCh38.tsv.gz --bed targets.bed \
+    --tumor-bam Tumor1.bam --out bafs/Tumor1.tsv
+```
+
+For tumor-only, the panel of common germline SNPs is built once per genome build. `helper_scripts/build_snp_panels.sh` streams GATK's af-only-gnomad sites VCFs (gnomAD allele frequencies for hg19 and GRCh38) and keeps biallelic SNVs with population AF >= 0.01:
+
+```
+helper_scripts/build_snp_panels.sh panels    # writes panels/common_snps_af0.01_hg19.tsv.gz and ..._GRCh38.tsv.gz
 ```
 
 All modes, the supported callers, how to use somatic VCFs and how to build the hg19 and GRCh38 panels are described in [baf_extraction.md](baf_extraction.md).
