@@ -1,10 +1,15 @@
 Package: ClinCNV
-Title: A tool for large-scale CNV and CNA detection.
-Version: 0.1
-Authors@R: person("German", "Demidov", email = "German.demidov@medizin.uni-tuebingen.de",
-                  role = c("aut", "cre"))
-Description: ClinCNV is supposed to detect CNVs in germline and somatic context (no mosaicism for now, but it can easily be implemented on request) in NGS data (targeted and whole-genome)
-Depends: R (>= 3.2.3)
+Title: A tool for large-scale CNV and CNA detection
+Version: 2.0.0
+Authors@R: c(person("German", "Demidov", email = "German.demidov@medizin.uni-tuebingen.de",
+                    role = c("aut", "cre")),
+             person("Stephan", "Ossowski", role = "aut"),
+             person("Claude (Anthropic)", role = "ctb",
+                    comment = "AI model; co-developed version 2.0.0"))
+Description: ClinCNV detects germline CNVs and somatic CNAs (tumor-normal pairs and tumor-only)
+    in NGS data (gene panels, exomes and genomes) from on-target coverage, off-target coverage
+    and B-allele frequencies, including trio calling, polymorphic and mosaic CNVs.
+Depends: R (>= 4.0)
 License: MIT
 Imports:
     optparse,
@@ -14,5 +19,11 @@ Imports:
     foreach,
     doParallel,
     mclust,
-    party
+    R.utils,
+    RColorBrewer,
+    party,
+    dbscan,
+    umap
+Suggests:
+    Rcpp
 LazyData: true

@@ -1,10 +1,10 @@
 # How to run `ClinCNV` for germline analysis
 
-Germline CNVs detection pipeline of `ClinCNV` may utilize on-target reads coverage (reads that were aligned to the pre-specified and enriched locations in the genome or, in case of whole genome sequencing (WGS), reads that were mapped somewhere in the genome) and off-target reads coverage (even for the perfectly prepared enrichment there is typically a large number of reads that come from regions outside of your pre-specified intervals) as evidence of genomic ploidy. Off-targed reads coverage is usually summarised in windows of large size, such as 50KBps or even bigger, since the coverage outside of enriched areas is extremely low and sufficient number of reads is required for usage of number of mapped reads as a marker of underying copy-number.
+Germline CNVs detection pipeline of `ClinCNV` may utilize on-target reads coverage (reads that were aligned to the pre-specified and enriched locations in the genome or, in case of whole genome sequencing (WGS), reads that were mapped somewhere in the genome) and off-target reads coverage (even for the perfectly prepared enrichment there is typically a large number of reads that come from regions outside of your pre-specified intervals) as evidence of genomic ploidy. Off-target reads coverage is usually summarised in windows of large size, such as 50KBps or even bigger, since the coverage outside of enriched areas is extremely low and sufficient number of reads is required for usage of number of mapped reads as a marker of underying copy-number.
 
 We suggest the following step by step guide into CNVs detection in different use cases (data after enrichment and WGS, idealy with the smallest amount of PCR cycles as possible):
 
-## Tagret sequencing
+## Targeted sequencing
 
 1. Simple analysis, having only on-target coverage from the cohort of samples (generation of such files described in the documentation):
 `Rscript clinCNV.R --normal normal.cov --bed bedFile.bed`
@@ -28,12 +28,17 @@ We suggest the following step by step guide into CNVs detection in different use
 7. Dividing your large cohort into several clusters of similar samples for more accurate parameter estimation and speeding the tool up. You specify the minimum size of the cluster (we recommend to keep it in between 20 and 100):
 ` --minimumNumOfElemsInCluster 50`
 
-8. Speeding up the tool by using several cores (only some parts of the pipeline are parallelised):
+8. Speeding up the tool by using several cores. Samples are called in parallel, one process per sample, and the cohort-wide steps (normalisation, variance estimation, clustering) are spread over the workers. Results are identical to a sequential run; if parallel workers can not be started (e.g. on Windows), `ClinCNV` runs sequentially:
 `--numberOfThreads 4`
+
+9. Optionally, a "super recall" pass: after normal calling, `ClinCNV` also reports CNVs of any length whose score is above this threshold (default 10000, which effectively turns it off). Since version 2.0.0 the threshold restarts from the given value for every sample:
+`--superRecall 100`
 
 In the end you will have a command line like:
 
 `Rscript clinCNV.R --normal normal.cov --bed bedFile.bed --out /your/folder --normalOfftarget normalOff.cov --bedOfftarget bedFileOff.bed --scoreG 60 --lengthG 0 --maxNumGermCNVs 2000 --maxNumIter 5 --minimumNumOfElemsInCluster 50 --numberOfThreads 4`
+
+To re-call samples that already have an output folder, add `--reanalyseCohort`; otherwise they are skipped. `--normalSample SampleID` calls one sample only (all samples are still used to estimate the parameters).
 
 ## WGS
 
@@ -66,7 +71,7 @@ Several times this mode was used for CNAs calling in tumor samples under the abs
 
 ## Analysis of germline CNVs in Whole Exome Sequencing using Agilent SureSelect v6 and v7 panels and read depth 100-140
 
-We have validated a script for the annotation of CNVs, namely - how probable is that this particular CNV is a False Positive. It is located in `https://github.com/imgag/ClinCNV/tree/master/helper_scripts/FDR_annotation`. An example run is:
+We have validated a script for the annotation of CNVs, namely - how probable is that this particular CNV is a False Positive. It is located in [`helper_scripts/FDR_annotation`](../helper_scripts/FDR_annotation). An example run is:
 
 `Rscript germlineCallsAnnotatorFDR.R --pathToClassifier /helper_scripts/FDR_annotation/randomForests.RObj --input your_clinCNV_file_with_CNVs.tsv --output annotated_file_with_cnvs.tsv`
 
@@ -80,7 +85,7 @@ All CNVs are evaluated as they are singletons (happen once per studies cohort) -
 
 Your output files will be saved in `/your/folder/normal` directory - `ClinCNV` will make a separate folder per sample and put resulting files there. 
 
-There (if you did not specify flag `--visulizationIGV` as `F`) you can find 2 [IGV tracks](http://software.broadinstitute.org/software/igv/SEG) - one for real coverage values, second for CNVs track. Both tracks heights denote the underlying copy number (height = 0 denote homozygous deletion, height = 1 denote heterozygous deletion, height = 2 = diploid, height = 3 heterozyous duplication, etc.). Height is cut at level 6 since othervise differences would be much less illustrative (so, even if you have values with copy-number >6, they will be depicted just by points at height 6). You can just drag and drop these tracks into your [IGV browser](http://software.broadinstitute.org/software/igv/home).
+There you can find 2 [IGV tracks](http://software.broadinstitute.org/software/igv/SEG) - one for real coverage values, second for CNVs track. Both tracks heights denote the underlying copy number (height = 0 denote homozygous deletion, height = 1 denote heterozygous deletion, height = 2 = diploid, height = 3 heterozyous duplication, etc.). Height is cut at level 6 since othervise differences would be much less illustrative (so, even if you have values with copy-number >6, they will be depicted just by points at height 6). You can just drag and drop these tracks into your [IGV browser](http://software.broadinstitute.org/software/igv/home).
 
 **Coverage values** are GC-normalised and median-normalised (that means that "average" coverage for cohort is centered around copy-number 2 in autosomes). But coverage is not square root normalised as it is inside `ClinCNV`'s algorithm - so sometimes even if it seems that the dot is closer to alternative copy-number it may not be true since variances are different for different copy numbers.
 
@@ -129,7 +134,7 @@ The last line -- fraction of outliers -- shows how many coverage data points had
 
 
 [polymorph_call]: ./images/polymorphic.png "Polymorphic CNV region"
-[IGV_track]: https://github.com/imgag/ClinCNV/raw/master/doc/images/germline_tracks.png "IGV tracks for germline sample"
-[IGV_track_chr]: https://github.com/imgag/ClinCNV/raw/master/doc/images/germline_tracks_chrom_level.png "IGV tracks for germline sample (chromosome level)"
-[IGV_track_cnv]: https://github.com/imgag/ClinCNV/raw/master/doc/images/germline_tracks_cnv_level.png "IGV tracks for germline sample (one CNV level)"
+[IGV_track]: images/germline_tracks.png "IGV tracks for germline sample"
+[IGV_track_chr]: images/germline_tracks_chrom_level.png "IGV tracks for germline sample (chromosome level)"
+[IGV_track_cnv]: images/germline_tracks_cnv_level.png "IGV tracks for germline sample (one CNV level)"
 [table_of_results]: ./images/normal_calling.png "Table with results (simulated data)"

@@ -68,6 +68,8 @@ copy of the BAF folder per process, ClinCNV writes into it).
 
 ## Results on seed 1 (2026-12-09, 29,099 targets)
 
+These numbers were measured before the BAF likelihood fix for balanced states and the retuned somatic defaults of version 2.0.0. With those, tumor-normal target precision on the same cohort is 0.993 (see the off-target section of [benchmark/findings.md](benchmark/findings.md)); the current tumor-normal benchmark is in [benchmark](benchmark/README.md).
+
 | cohort | events found | CN correct | target precision | clonality MAE |
 |---|---|---|---|---|
 | germline (25) | 89/89 | 100% | 1.000 | - |

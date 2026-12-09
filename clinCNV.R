@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 set.seed(100)
 options(warn=-1)
-clincnvVersion = paste0("ClinCNV version: v1.20.0")
+clincnvVersion = paste0("ClinCNV version: v2.0.0")
 
 ## CHECK R VERSION
 # getRversion() compares versions properly (the old check parsed version$minor as a number,
