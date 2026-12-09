@@ -62,8 +62,6 @@ if (!is.null(polymorphicRegions)) {
     }
   }
 }
-superRecallThreshold = opt$superRecall
-
 print(paste("Calling started", Sys.time()))
 # Calling of germline samples. Samples are independent, so with a cluster they are called in
 # parallel, one forked process per sample (see parallelLapply() in generalHelpers.R).
@@ -95,8 +93,12 @@ for (sam_no in samplesOfThisJob) {
   }
   print(paste("Working with germline sample", sample_name, Sys.time()))
   
+  # Thresholds start from the user's values for every sample; the re-analysis loop below
+  # only raises them for the current sample, so results do not depend on sample order or
+  # on whether samples are called sequentially or in parallel.
   threshold = opt$scoreG
   minimum_length_of_CNV = opt$lengthG
+  superRecallThreshold = opt$superRecall
   price_per_tile = 1
   main_initial_state <- 3
   
