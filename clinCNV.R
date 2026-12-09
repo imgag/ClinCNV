@@ -4,8 +4,10 @@ options(warn=-1)
 clincnvVersion = paste0("ClinCNV version: v1.20.0")
 
 ## CHECK R VERSION
-if (!( (as.numeric(version$major) >= 3 & as.numeric(version$minor) > 2.0) |  as.numeric(version$major) >= 4) ) {
-  print("Your R version is too old. We can not guarantee stable work.")
+# getRversion() compares versions properly (the old check parsed version$minor as a number,
+# which breaks for minor versions >= 10). ClinCNV is tested with R 4.x.
+if (getRversion() < "3.3.0") {
+  print("Your R version is too old. We can not guarantee stable work. ClinCNV is tested with R >= 4.0.")
   print(version)
 }
 
@@ -22,7 +24,9 @@ library(umap)
 library(dbscan)
 
 
-Rcpp_global = "Rcpp" %in% rownames(installed.packages())
+# requireNamespace() is the recommended way to test for an optional package
+# (installed.packages() is slow and may list packages that can not be loaded).
+Rcpp_global = requireNamespace("Rcpp", quietly = TRUE)
 if (Rcpp_global) {library("Rcpp")}
 
 
@@ -202,7 +206,7 @@ print(paste("We run script located in folder" , opt$folderWithScript, ". Please,
 if (is.null(opt$normal) | is.null(opt$bed)) {
   print("You need to specify file with normal coverages and bed file path at least. Here is the help:")
   print_help(opt_parser)
-  quit()
+  quit(status = 1)
 }
 
 
@@ -253,13 +257,10 @@ if (opt$onlyTumor) {
 
 
 
-cl = NULL
-
+# Start the parallel backend (see startParallelBackend() in generalHelpers.R). If the cluster
+# can not be started, cl stays NULL and everything runs sequentially with the same results.
 print("START cluster allocation.")
-no_cores <- min(detectCores() - 1, as.numeric(opt$numberOfThreads))
-cl = makeCluster(no_cores, type="FORK")
-registerDoParallel(cl)
-print("Cluster allocated.")
+cl = startParallelBackend(opt$numberOfThreads)
 print("END cluster allocation.")
 
 ### READING DATA
@@ -312,7 +313,7 @@ if (length(whichBedIsNA) > 0)
 
 if (!opt$colNum == 1) {
   if (!checkBedAndCoverageValidity(bedFile, normal)) {
-    quit()
+    quit(status = 1)
   }
 }
 
@@ -334,7 +335,7 @@ if (framework == "somatic") {
   if (length(whichBedIsNA) > 0)
     tumor = tumor[-whichBedIsNA,]
   if (!checkBedAndCoverageValidity(bedFile, tumor)) {
-    quit()
+    quit(status = 1)
   }
   tumor <- as.matrix(tumor[,opt$colNum:ncol(tumor)])
   tumor = checkForDuplicatesAndRemove(tumor, opt$tumorSample)
@@ -384,7 +385,7 @@ if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
   normalOff <- normalOff[order(normalOff[,1], as.numeric(normalOff[,2])),]
   normalOff <- normalOff[-whichBedOffIsNA,]
   if (!checkBedAndCoverageValidity(bedFileOfftarget, normalOff)) {
-    quit()
+    quit(status = 1)
   }
   normalOff <- as.matrix(normalOff[,opt$colNum:ncol(normalOff)])
   # remain only samples that are in Normal cohort 
@@ -406,7 +407,7 @@ if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
     # remain only samples that are in Tumor cohort 
     tumorOff <- tumorOff[-whichBedOffIsNA,]
     if (!checkBedAndCoverageValidity(bedFileOfftarget, tumorOff)) {
-      quit()
+      quit(status = 1)
     }
     tumorOff <- as.matrix(tumorOff[,opt$colNum:ncol(tumorOff)])
     tumorOff <- tumorOff[,which(colnames(tumorOff) %in% colnames(tumor))]
@@ -483,7 +484,7 @@ ends_of_chroms <- lstOfChromBorders[[3]]
 for (chrom in unique(bedFile[,1])) {
   if (ends_of_chroms[[chrom]] < max(bedFile[bedFile[,1] == chrom,3])) {
     print("Coordinates in BED file are outside of the cytobands! Please check if your cytobands file matches your reference genome version!")
-    quit()
+    quit(status = 1)
   }
 }
 
@@ -693,7 +694,7 @@ if (opt$sex != "" & !is.null(opt$normalSample)) {
       print("--sex flag should be specified as M or F, and your flag is specified as")
       print(opt$sex)
       print("I quit.")
-      quit()
+      quit(status = 1)
     }
   } else {
     print("Your normalSample is not in the gender table! Thus, sex is not changed.")
@@ -701,7 +702,7 @@ if (opt$sex != "" & !is.null(opt$normalSample)) {
 } else {
   if (opt$sex != "" & is.null(opt$normalSample)) {
     print("When you specify --sex flag, you need also to specify a sample name. I quit.")
-    quit()
+    quit(status = 1)
   }
 }
 
@@ -758,7 +759,7 @@ if (framework == "germline") {
       print("Since polymorphicCalling option was not YES or NO, we interpret the value as a path to file")
       print(opt$polymorphicCalling)
       print("If ClinCNV fails now, then check the path to the file! It should have at least 3 columns: chrom, start, end. IT SHOULD NOT HAVE A HEADER!")
-      polymorphicRegions = read.table(opt$polymorphicCalling, header=F)
+      polymorphicRegions = read.table(opt$polymorphicCalling, header=F, stringsAsFactors=F)
       polymorphicRegions = polymorphicRegions[,1:3]
     }
     
@@ -818,7 +819,10 @@ if (framework == "germline") {
       source(paste0(opt$folderWithScript, "/germline/germlineSolver.R"),local=TRUE)
     }
   }
-  if (framework == "germline" | !is.null(opt$triosFile)) quit()
+  if (framework == "germline" | !is.null(opt$triosFile)) {
+    stopParallelBackend()
+    quit()
+  }
 }
 
 
@@ -857,3 +861,5 @@ for (cluster in unique(clustering)) {
 }
 
 
+
+stopParallelBackend()

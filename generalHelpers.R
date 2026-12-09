@@ -11,6 +11,96 @@ checkBedAndCoverageValidity <- function(bedFile, coverageTable) {
   return(T)
 }
 
+### PARALLEL EXECUTION
+# ClinCNV runs its bottlenecks in parallel on a FORK cluster (Linux / macOS). The cluster
+# object is kept in the global variable `cl`; cl = NULL means "run sequentially". Every
+# parallel call site goes through the helpers below, so when the cluster can not be started
+# (Windows, fork not allowed, resource limits, --numberOfThreads 1) or a parallel call
+# fails at run time, ClinCNV falls back to sequential execution with identical results.
+
+startParallelBackend <- function(requestedThreads) {
+  availableCores = tryCatch(parallel::detectCores(), error = function(e) NA)
+  if (is.na(availableCores)) availableCores = 1
+  numberOfWorkers = min(availableCores - 1, as.numeric(requestedThreads))
+  if (is.na(numberOfWorkers) || numberOfWorkers <= 1) {
+    print("Running sequentially (use --numberOfThreads N with N > 1 to run in parallel).")
+    foreach::registerDoSEQ()
+    return(NULL)
+  }
+  if (.Platform$OS.type != "unix") {
+    print("Parallel execution needs fork() which is not available on this system. Running sequentially.")
+    foreach::registerDoSEQ()
+    return(NULL)
+  }
+  clusterLocal = tryCatch(parallel::makeCluster(numberOfWorkers, type = "FORK", outfile = ""),
+                          error = function(e) {
+                            print(paste("Could not start a cluster of", numberOfWorkers, "workers:", conditionMessage(e)))
+                            NULL
+                          })
+  if (is.null(clusterLocal)) {
+    print("Falling back to sequential execution.")
+    foreach::registerDoSEQ()
+    return(NULL)
+  }
+  doParallel::registerDoParallel(clusterLocal)
+  print(paste("Cluster allocated with", numberOfWorkers, "workers."))
+  return(clusterLocal)
+}
+
+stopParallelBackend <- function() {
+  if (!is.null(cl)) {
+    try(parallel::stopCluster(cl), silent = TRUE)
+  }
+  cl <<- NULL
+  foreach::registerDoSEQ()
+}
+
+fallBackToSequential <- function(e) {
+  print(paste("Parallel execution failed:", conditionMessage(e)))
+  print("Stopping the cluster and continuing sequentially.")
+  stopParallelBackend()
+}
+
+# apply() that uses the cluster when there is one
+parallelApply <- function(X, MARGIN, FUN, ...) {
+  if (!is.null(cl)) {
+    result = tryCatch(parallel::parApply(cl, X, MARGIN, FUN, ...), error = function(e) {fallBackToSequential(e); NULL})
+    if (!is.null(result)) return(result)
+  }
+  apply(X, MARGIN, FUN, ...)
+}
+
+# lapply() over independent jobs (e.g. samples). With a cluster, every job runs in a freshly
+# forked process (parallel::mclapply), so it sees all objects that exist at call time (the
+# long-lived cluster workers were forked at start-up and do not). Inside a job everything
+# runs sequentially. FUN must return a non-NULL value; jobs that fail in a forked process
+# (error or killed worker, e.g. out of memory) are re-run sequentially, after calling
+# beforeRetry(x) so that partial output can be cleaned up.
+parallelLapply <- function(X, FUN, beforeRetry = NULL) {
+  result = vector("list", length(X))
+  ranInParallel = !is.null(cl) && length(X) > 1
+  if (ranInParallel) {
+    runInFork <- function(x) {
+      cl <<- NULL
+      foreach::registerDoSEQ()
+      FUN(x)
+    }
+    result = tryCatch(parallel::mclapply(X, runInFork, mc.cores = length(cl), mc.preschedule = FALSE),
+                      error = function(e) {fallBackToSequential(e); vector("list", length(X))})
+  }
+  for (i in seq_along(X)) {
+    if (is.null(result[[i]]) || inherits(result[[i]], "try-error")) {
+      if (ranInParallel) {
+        print(paste("Parallel job", i, "failed, running it again sequentially.", if (inherits(result[[i]], "try-error")) as.character(result[[i]]) else ""))
+        if (!is.null(beforeRetry)) beforeRetry(X[[i]])
+      }
+      result[[i]] = FUN(X[[i]])
+    }
+  }
+  result
+}
+
+
 startsWith <- function(x, prefix) {
   if (length(x) > 1) {
     elem = x[1]
@@ -109,10 +199,7 @@ lehmanHodges <- function(x) {
 
 gc_and_sample_size_normalise <- function(info, coverages, averageCoverage=T, allowedChroms=NULL) {
   # allowedChroms is the list, index in the list = column in coverages
-  for (j in 1:ncol(coverages)) {
-    smallValues <- which(coverages[,j] < 10^-20)
-    coverages[smallValues, j] <- (10^-20)
-  }
+  coverages[which(coverages < 10^-20)] <- (10^-20)
   
   if (!averageCoverage) {
     for (i in 1:nrow(coverages)) {
@@ -218,11 +305,9 @@ gc_and_sample_size_normalise <- function(info, coverages, averageCoverage=T, all
 
   
   for (i in 1:length(uniques_gcs)) {
-    factorGC = gc_normalisation_factors[i,]
     rowsWithThatGC <- which(gcs == uniques_gcs[i])
-    for (rowCoord in rowsWithThatGC) {
-      coverages[rowCoord,] = coverages[rowCoord,] - gc_normalisation_factors[i,]
-    }
+    # vectorised over all rows with this GC value (was a loop over single rows)
+    coverages[rowsWithThatGC,] = sweep(coverages[rowsWithThatGC,,drop=F], 2, gc_normalisation_factors[i,], FUN="-")
   }
   
   infoToRemoveDueGC = matrix(0, nrow=0, ncol=ncol(info))
@@ -333,15 +418,10 @@ find_one_CNV <- function(j, k, main_state, threshold, matrix_of_likeliks_local, 
   value <- threshold
   sequence_for_iteration = seq(1:ncol(matrix_of_BFs))
   sequence_for_iteration = setdiff(sequence_for_iteration, c(blocked_states, main_state))
-  if (Rcpp_global) {
-    detectedCNVs <- foreach (i=sequence_for_iteration, .combine=rbind, .noexport = c("maxSubArraySum"), .packages = "Rcpp") %dopar% {
-    maxSubArraySum(matrix_of_BFs[,i])
-  }
-  } else {
-    detectedCNVs <- foreach (i=sequence_for_iteration, .combine=rbind) %dopar% {
-      maxSubArraySum(matrix_of_BFs[,i])
-    }
-  }
+  # One Kadane scan per copy-number state takes microseconds, so this runs sequentially:
+  # sending matrix_of_BFs to cluster workers (as the former foreach %dopar% did on every
+  # call) cost far more than the computation itself.
+  detectedCNVs = t(vapply(sequence_for_iteration, function(i) {as.numeric(maxSubArraySum(matrix_of_BFs[,i]))}, numeric(3)))
   detectedCNVs = matrix(detectedCNVs, ncol=3)
   resultCNV = detectedCNVs[which.max(detectedCNVs[,1]),]
 
@@ -515,23 +595,20 @@ outputSegmentsAndDotsFromListOfCNVs <- function(toyBedFile, foundCNVs, startOfCh
         }
       }
     }
-    for (i in 1:length(dotsCoords)) {
-      start = toyBedFile[i,2]
-      end = toyBedFile[i,3]
-      valueToDisplay = min(maxCopyNumber, copyNumberValues[i])
-      if (length(sdsOfDots) == length(copyNumberValues)) {
-        copyNumberSegment = matrix(c(ID, chromosome, start, end, round(as.numeric(sdsOfDots[i]), digits = 4), valueToDisplay), nrow=1, ncol=6)
-      } else {
-        copyNumberSegment = matrix(c(ID, chromosome, start, end, round(as.numeric(likelihoods[i]), digits = 2), valueToDisplay), nrow=1, ncol=6)
-      }
-      write(paste(copyNumberSegment[1,], collapse="\t"), file=outputFileNameDots, append=TRUE)
+    # All dots are written with one write() call (writing them line by line, re-opening the
+    # file each time, was one of the slowest parts of the calling). Same output as before.
+    valuesToDisplay = pmin(maxCopyNumber, copyNumberValues)
+    if (length(sdsOfDots) == length(copyNumberValues)) {
+      scoreColumn = round(as.numeric(sdsOfDots), digits = 4)
+    } else {
+      scoreColumn = round(as.numeric(likelihoods), digits = 2)
     }
+    write(paste(ID, chromosome, toyBedFile[,2], toyBedFile[,3], scoreColumn, valuesToDisplay, sep="\t"),
+          file=outputFileNameDots, append=TRUE)
     if (nrow(bedPositionsThatWillBeFiltered) > 0 & outputQCFailed) {
-      for (i in 1:nrow(bedPositionsThatWillBeFiltered)) {
-        copyNumberSegment = matrix(c(ID, bedPositionsThatWillBeFiltered[i,1], bedPositionsThatWillBeFiltered[i,2], bedPositionsThatWillBeFiltered[i,3], 
-                                     as.character(bedPositionsThatWillBeFiltered[i,6]), -0.2), nrow=1, ncol=6)
-        write(paste(copyNumberSegment[1,], collapse="\t"), file=outputFileNameDots, append=TRUE)
-      }
+      write(paste(ID, bedPositionsThatWillBeFiltered[,1], bedPositionsThatWillBeFiltered[,2], bedPositionsThatWillBeFiltered[,3],
+                  as.character(bedPositionsThatWillBeFiltered[,6]), -0.2, sep="\t"),
+            file=outputFileNameDots, append=TRUE)
     }
   }
  
@@ -543,7 +620,14 @@ outputSegmentsAndDotsFromListOfCNVs <- function(toyBedFile, foundCNVs, startOfCh
 
 
 cleanDatasetFromLowCoveredFiles <- function(normal, bedFile) {
-  medians <- sapply(1:nrow(normal), function(i) {x=normal[i,]; if (bedFile[i,1] %in% c("chrX", "chrY")) return(quantile(x, 0.9)) else {return(quantile(x,0.5))}})
+  # 90% quantile for sex chromosomes, median otherwise (same values as the former row-by-row
+  # sapply; names=FALSE skips building names, which took most of the time)
+  onSexChromosomes = bedFile[,1] %in% c("chrX", "chrY")
+  medians = rep(0, nrow(normal))
+  if (any(onSexChromosomes))
+    medians[onSexChromosomes] = parallelApply(normal[onSexChromosomes,,drop=F], 1, quantile, probs=0.9, names=FALSE)
+  if (any(!onSexChromosomes))
+    medians[!onSexChromosomes] = parallelApply(normal[!onSexChromosomes,,drop=F], 1, quantile, probs=0.5, names=FALSE)
   minAllowedCoverage = 0
   rowsToRemove <- which(medians <= minAllowedCoverage)
   return(rowsToRemove)
@@ -568,7 +652,9 @@ lengthBasedNormalization = function(coverage, bedFile, allowedChroms="") {
   
   for (j in 1:ncol(coverage)) {
     chromsToRemain = c()
-    if (allowedChroms == "") {
+    # identical() instead of ==: allowedChroms is a list when BAFs are used, and since
+    # R 4.2 an if() condition of length > 1 is an error
+    if (identical(allowedChroms, "")) {
       chromsToRemain = chromsToRemainSex
     } else {
       tumorName = colnames(coverage)[j]
@@ -684,9 +770,9 @@ correlationMatrixForPairedLikelik <- function(x, y, robust_std_x=NULL, robust_st
 
 
 findRegionsToFilerOutDueSystematicallyLowCoverage <- function(normal, tumor=NULL) {
-  quantilesOfRowsNorm <- apply(normal, 1, function(x) {quantile(x, 0.9)})
+  quantilesOfRowsNorm <- parallelApply(normal, 1, quantile, probs=0.9, names=FALSE)
   if (!is.null(tumor)) {
-    quantilesOfRowsTum <- apply(tumor, 1, function(x) {quantile(x, 0.9)})
+    quantilesOfRowsTum <- parallelApply(tumor, 1, quantile, probs=0.9, names=FALSE)
     minimums <- apply(rbind(quantilesOfRowsNorm, quantilesOfRowsTum), 2, min)
     return(which(minimums < 0.3))
   } else {
@@ -780,7 +866,10 @@ addParalogousRegions <- function(left_borders, right_borders, ends_of_chroms) {
 }
 
 
+# Use the C++ version of maxSubArraySum when Rcpp is available AND a compiler works;
+# otherwise (e.g. no build tools installed) fall back to the pure R version below.
 if (Rcpp_global) {
+  Rcpp_global = tryCatch({
   cppFunction('NumericVector maxSubArraySum(NumericVector x) {
               double bestSoFar = 0;
               double bestNow = 0;
@@ -817,8 +906,14 @@ if (Rcpp_global) {
               out[2] = bestStopIndexSoFar + 1;
               }
               return out;
-}')
-} else {
+}', env = environment())
+    TRUE
+  }, error = function(e) {
+    print(paste("Rcpp is installed but compiling maxSubArraySum failed, using the slower R version:", conditionMessage(e)))
+    FALSE
+  })
+}
+if (!Rcpp_global) {
   maxSubArraySum <- function(x){
     coord_of_max = which.max(x)
     maximum_single_likelihood = x[coord_of_max]
@@ -919,7 +1014,7 @@ denoise_input_matrix <- function(bed, coverage, gender, num_of_components) {
 	# Check if rsvd is installed; if not, install it from CRAN
 	if (!requireNamespace("rsvd", quietly = TRUE)) {
 	  message("Package 'rsvd' not found. Installing now...")
-	  install.packages("rsvd")
+	  install.packages("rsvd", repos = "https://cloud.r-project.org")
 	}
 
 	# Load the library
@@ -932,7 +1027,7 @@ denoise_input_matrix <- function(bed, coverage, gender, num_of_components) {
 	female_cols <- which(gender == "F")
 
 	# Extract the chromosome column (already containing chrXP/chrYP)
-	chr_col <- bed$chr 
+	chr_col <- bed[,1]
 
 	# ---------------------------------------------------------
 	# 2. Define Genomic Partitions (Masks)

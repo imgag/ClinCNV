@@ -2,10 +2,12 @@
 somaticCalling <- function(matrixOfLogFold) {
   for (sam_no in 1:ncol(matrixOfLogFold)) {
     outputQCFailed = T
-    if (!Rcpp_global) {
-      clusterExport(cl,c('maxSubArraySum', 'fillInPList', 'likelihoodOfSNV','return_likelik', 'vect_of_norm_likeliks', 'vect_of_t_likeliks'), envir=environment())
-    } else {
-      clusterExport(cl,c('fillInPList', 'likelihoodOfSNV','return_likelik', 'vect_of_norm_likeliks', 'vect_of_t_likeliks'), envir=environment())
+    if (!is.null(cl)) {
+      if (!Rcpp_global) {
+        clusterExport(cl,c('maxSubArraySum', 'fillInPList', 'likelihoodOfSNV','return_likelik', 'vect_of_norm_likeliks', 'vect_of_t_likeliks'), envir=environment())
+      } else {
+        clusterExport(cl,c('fillInPList', 'likelihoodOfSNV','return_likelik', 'vect_of_norm_likeliks', 'vect_of_t_likeliks'), envir=environment())
+      }
     }
     sample_name <- colnames(matrixOfLogFold)[sam_no]
     overdispersionNormal = NULL
