@@ -362,12 +362,13 @@ for (sam_no in samplesOfThisJob) {
           }
           
           ### IGV PLOTTING
+          # coverage of all data points (on- and off-target) of this arm, used by the IGV tracks and plotFoundCNVs()
+          if (sam_no_off) {
+            toyCoverageGermline = c(coverage.normalised[,sam_no], coverage.normalised.off[,sam_no_off])[orderOfBed][which_to_allow]
+          }
           if (opt$visulizationIGV) {
             if(opt$debug) {
               print("START OF IGV PLOTTING")
-            }
-            if (sam_no_off) {
-              toyCoverageGermline = c(coverage.normalised[,sam_no], coverage.normalised.off[,sam_no_off])[orderOfBed][which_to_allow]
             }
             
             outputFileNameCNVs <- paste0(folder_name, sample_name, "/", sample_name, "_cnvs.seg")

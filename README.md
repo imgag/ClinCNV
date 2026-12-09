@@ -148,7 +148,7 @@ Trios:
 Rscript clinCNV.R --normal normal.cov --bed annotated.bed --triosFile trios.txt --out outputFolder --folderWithScript $PWD
 ```
 
-Writing IGV tracks takes a noticeable part of the run time. `--noPlot` skips the additional plots.
+Writing IGV tracks takes a noticeable part of the run time: `--visulizationIGV` skips them if you only need the calls. `--noPlot` skips the additional plots.
 
 ## Input file formats
 
@@ -280,7 +280,7 @@ Defaults are in brackets. `Rscript clinCNV.R --help` prints the same list.
 | `--normalSample`, `--tumorSample` | Call only this sample (germline, tumor-only) or this pair (tumor-normal). All samples are still used to estimate the parameters. |
 | `--reanalyseCohort` | Re-call every sample. Without it, samples that already have an output folder are skipped. |
 | `--numberOfThreads` | Number of parallel workers; falls back to sequential if they can not be started [1]. |
-| `--visulizationIGV` | IGV track output (on by default). |
+| `--visulizationIGV` | Skip writing the IGV tracks (they are written by default). |
 | `--noPlot` | Skip the additional plots. |
 | `-d`, `--debug` | Print debugging information. |
 
