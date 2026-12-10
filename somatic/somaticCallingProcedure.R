@@ -546,6 +546,9 @@ somaticCalling <- function(matrixOfLogFold) {
             copy_numbers_for_penalties = 3 - (local_copy_numbers_used_major + local_copy_numbers_used_minor)
             copy_numbers_for_penalties[which(copy_numbers_for_penalties > 0)] = 0
             penalties = penaltyForHigherCN * abs(copy_numbers_for_penalties)
+            # prior against states that need two independent events (e.g. 3/2), also used in the clone search below
+            penalties = penalties + opt$penaltyUnusualCN * unusualCopyNumberStates(local_copy_numbers_used_major, local_copy_numbers_used_minor)
+            priorPenaltiesOfStates = penalties
 
             # same as sweep(toyMatrixOfLikeliks, 2, ..., FUN="+")
             toyMatrixOfLikeliks = toyMatrixOfLikeliks + rep(abs(copy_numbers_for_penalties) * penaltyForHigherCNoneTile, each=nrow(toyMatrixOfLikeliks))
@@ -589,7 +592,7 @@ somaticCalling <- function(matrixOfLogFold) {
                     if (endOfCNV - startOfCNV > 3) { 
                       
                       likeliksFoundCNVsVsPurities[q, (snd - 1) * length(uniqueLocalPurities) + m] = min(apply(toyMatrixOfLikeliks[(startOfCNV + 1):(endOfCNV - 1),which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd),drop=F], 2, sum)
-                                                                              + penaltyForHigherCN * abs(copy_numbers_for_penalties[which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd)]))
+                                                                              + priorPenaltiesOfStates[which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd)])
                     }
                   }
                 }

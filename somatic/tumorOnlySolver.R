@@ -465,6 +465,8 @@ for (sam_no in 1:ncol(coverage.normalised)) {
         copy_numbers_for_penalties = 3 - (local_actual_major_alleles + local_actual_minor_alleles)
         copy_numbers_for_penalties[which(copy_numbers_for_penalties > 0)] = 0
         penalties = penaltyForHigherCN * abs(copy_numbers_for_penalties)
+        unusualPenalties = opt$penaltyUnusualCN * unusualCopyNumberStates(local_actual_major_alleles, local_actual_minor_alleles)
+        penalties = penalties + unusualPenalties
         
         found_CNVs <- as.matrix(find_all_CNVs(minimum_length_of_CNV, threshold, price_per_tile, initial_state, toyMatrixOfLikeliks, initial_state, c(), penalties))
         
@@ -476,7 +478,7 @@ for (sam_no in 1:ncol(coverage.normalised)) {
         if (nrow(found_CNVs) > 0 & iterations == 1) {
           for (cnv in 1:nrow(found_CNVs)) {
             if (found_CNVs[cnv,1] < -2 * threshold) {
-              likeliks_to_decide = apply(toyMatrixOfLikeliks[found_CNVs[cnv, 2]:found_CNVs[cnv, 3],], 2, sum)
+              likeliks_to_decide = apply(toyMatrixOfLikeliks[found_CNVs[cnv, 2]:found_CNVs[cnv, 3],], 2, sum) + unusualPenalties
               
               matrix_of_likeliks_for_purity = rbind(matrix_of_likeliks_for_purity, likeliks_to_decide)
             }

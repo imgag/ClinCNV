@@ -54,6 +54,7 @@ The fixes behind these numbers:
 - Clone purities of the second round of CNAs overwrote each other. Fixed.
 - New `--minimumClone` (default 0.15): clones smaller than this cell fraction are removed from the model. `--minimumPurity` (default 20%) now applies to the main clone only. Both accept a fraction (`0.2`) or a percent (`20`).
 - Clonal-structure defaults were retuned on simulated data: `--clonePenalty` 300 -> 100, `--penaltyHigherCopyOneSegment` 0.01 -> 0.003, `--clonalityForChecking` 0.4 -> 0.3.
+- New `--penaltyUnusualCN` (default 100): a prior against states such as 3/2 or 3/3, which the model used to explain a missing middle clone. On 40 simulated pairs: 32 instead of 31 right clone structures, copy number correct 95.5% -> 96.3%, no such states called any more (14 before).
 - The misspelled `--pnealtyHigherCopy` and `--pnealtyHigherCopyOneSegment` are now `--penaltyHigherCopy` and `--penaltyHigherCopyOneSegment`. The old names still work.
 - Tumor-only: the expected BAF on male chrX and chrY is right now, so these chromosomes are no longer called as LOH; homozygous deletions in high-purity tumors (>= 0.8) are allowed when the sample has a BAF file.
 - Off-target coverage: tumor-only and tumor-normal runs no longer crash with off-target data, and three off-target filters that used on-target data by mistake are fixed.
@@ -347,6 +348,7 @@ Defaults are in brackets. `Rscript clinCNV.R --help` prints the same list.
 | `--clonePenalty` | Penalty for each additional clone; increase it if you see false subclones [100]. |
 | `--penaltyHigherCopy` | Penalty per CNA for each copy above 3; smaller values allow higher copy numbers at lower cell fractions [1]. |
 | `--penaltyHigherCopyOneSegment` | The same per region of the CNA [0.003]. |
+| `--penaltyUnusualCN` | Penalty per CNA for allele-specific states that need two independent events: both alleles changed, except 0/0, 2/0 and 2/2 (e.g. 3/2, 4/3, 3/3, 3/0). One-allele amplifications such as 15/1 are not affected. The default equals `--clonePenalty`, so such a state costs as much as an extra clone; set 0 for tumors with whole-genome doubling, where 3/2 is common [100]. |
 | `--pnealtyHigherCopy`, `--pnealtyHigherCopyOneSegment` | Deprecated misspelled aliases of the two above. |
 | `--clonalityForChecking` | Below this clonality, CNAs need a significant BAF deviation to be kept, so balanced CNAs (e.g. 2/2) below it are not called [0.3]. |
 | `--filterStep` | BAF-based QC of CNAs: 0 = off, 1 = only for estimating the clonal structure, 2 = also for the final calls [1]. 2 is recommended for exomes, 1 for panels. |

@@ -20,6 +20,7 @@ Developed by German Demidov together with Claude (an AI model by Anthropic), sta
 - Purity likelihoods of the second round of CNAs no longer overwrite each other.
 - New `--minimumClone` (default 0.15, raw cell fraction); `--minimumPurity` now applies to the main clone and defaults to 20%. Both accept a fraction or a percent.
 - New defaults tuned on simulated data: `--clonePenalty` 100 (was 300), `--penaltyHigherCopyOneSegment` 0.003 (was 0.01), `--clonalityForChecking` 0.3 (was 0.4).
+- New `--penaltyUnusualCN` (default 100, per CNA): prior penalty for allele-specific states that need two independent events (both alleles changed, except 0/0, 2/0, 2/2; e.g. 3/2, 4/3, 3/3, 3/0). Used in segmentation and in the clone search, tumor-normal and tumor-only. One-allele amplifications (n/1) are not penalised.
 - `--penaltyHigherCopy` and `--penaltyHigherCopyOneSegment` replace the misspelled `--pnealtyHigherCopy*`, which still work as aliases.
 - Tumor-only: correct expected BAF on male chrX/chrY; homozygous deletions at purity >= 0.8 allowed when the sample has BAF data; BAF expectation for regions without copies left; q-values compared on the CNV's own chromosome.
 - BAF heterozygosity test uses each SNV's own overdispersion factor.
