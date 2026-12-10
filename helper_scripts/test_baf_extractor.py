@@ -146,6 +146,37 @@ class PairMode(Tmp):
         self.assertEqual([(r[1], r[4]) for r in read_baf(n_out)], [("100", "0.5000")])
         self.assertEqual([(r[1], r[4]) for r in read_baf(t_out)], [("100", "0.7500")])
 
+    def test_somatic_snvs_separate_file(self):
+        normal = self.write("n.vcf", vcf_text(["N1"], [
+            ("chr1", 100, "A", "G", "50", ".", "GT:AD", ["0/1:20,20"]),
+            ("chr1", 200, "C", "T", "50", ".", "GT:AD", ["0/1:22,18"]),
+        ]))
+        tumor = self.write("t.vcf", vcf_text(["T1"], [
+            ("chr1", 100, "A", "G", "50", ".", "GT:AD", ["0/1:10,30"]),
+            ("chr1", 200, "C", "T", "50", ".", "GT:AD", ["0/1:20,20"]),
+        ]))
+        somatic_text = vcf_text(["NORM", "TUM"], [
+            ("chr1", 100, "A", "G", ".", ".", "GT:AD", ["0/1:20,20", "0/1:10,30"]),  # germline het site
+            ("chr1", 500, "C", "A", ".", ".", "GT:AD", ["0/0:40,0", "0/1:30,10"]),
+            ("chr1", 600, "C", "A", ".", ".", "GT:AD", ["0/0:40,0", "0/1:35,5"]),     # not PASS
+            ("chr2", 700, "G", "T", ".", ".", "GT:AD", ["0/0:40,0", "0/1:20,20"]),
+        ], "##normal_sample=NORM\n##tumor_sample=TUM\n")
+        lines = somatic_text.split("\n")
+        lines = [l.replace("\tPASS\t", "\tweak_evidence\t") if l.startswith("chr1\t600") else l for l in lines]
+        somatic = self.write("s.vcf", "\n".join(lines))
+        n_out, t_out = os.path.join(self.d, "N1.tsv"), os.path.join(self.d, "T1.tsv")
+        be.main(["pair", "--normal-vcf", normal, "--tumor-vcf", tumor, "--normal-out", n_out, "--tumor-out", t_out,
+                 "--somatic-vcf", somatic])
+        # the BAF file used for calling does not change
+        self.assertEqual([r[1] for r in read_baf(t_out)], ["100", "200"])
+        s_out = os.path.join(self.d, "T1_somatic.tsv")
+        self.assertEqual([(r[0], r[1], r[4], r[5]) for r in read_baf(s_out)],
+                         [("chr1", "500", "0.2500", "40"), ("chr2", "700", "0.5000", "40")])
+        self.assertFalse(os.path.exists(os.path.join(self.d, "T1_somatic_baf.igv")))
+        be.main(["pair", "--normal-vcf", normal, "--tumor-vcf", tumor, "--normal-out", n_out, "--tumor-out", t_out,
+                 "--somatic-vcf", somatic, "--somatic-keep-filtered", "--somatic-out", os.path.join(self.d, "x.tsv")])
+        self.assertEqual([r[1] for r in read_baf(os.path.join(self.d, "x.tsv"))], ["500", "600", "700"])
+
     def test_strelka_named_columns_and_no_gt(self):
         vcf = self.write("s.vcf", vcf_text(["NORMAL", "TUMOR"], [
             ("chr1", 100, "A", "G", ".", ".", "DP:AU:CU:GU:TU", ["40:20,20:0,0:20,20:0,0", "40:5,5:0,0:35,35:0,0"]),
@@ -243,6 +274,11 @@ class BamCounting(Tmp):
         out = os.path.join(self.d, "T1_to.tsv")
         be.main(["tumor-only", "--panel", panel, "--tumor-bam", bam, "--out", out])
         self.assertEqual([(r[1], r[4]) for r in read_baf(out)], [("300", "0.7500"), ("700", "0.0000"), ("1500", "1.0000")])
+
+        # somatic SNVs counted in the BAM (the VCF counts are ignored)
+        somatic = self.write("s.vcf", vcf_text(["T1"], [("1", 1500, "G", "A", ".", ".", "GT:AD", ["0/1:5,5"])]))
+        be.main(["tumor-only", "--panel", panel, "--tumor-bam", bam, "--out", out, "--somatic-vcf", somatic])
+        self.assertEqual([(r[1], r[4], r[5]) for r in read_baf(os.path.join(self.d, "T1_to_somatic.tsv"))], [("1500", "1.0000", "25")])
 
 
 if __name__ == "__main__":

@@ -27,6 +27,14 @@ Developed by German Demidov together with Claude (an AI model by Anthropic), sta
 - Off-target data: fixed crashes in tumor-only (no filtered bin) and tumor-normal (chromosomes without off-target bins); the low-coverage filter now uses the off-target bed, the systematically-low-coverage filter is computed on off-target data, and germline/tumor-only off-target coverage is no longer divided by on-target medians.
 - `predictWholeGenomeEvent`: columns 2..n are used instead of 2:1.
 
+### Whole genome duplication
+
+- `--WGD` (needs `--tumorSample`, and `--normalSample` in tumor-normal mode): default state 2/2 instead of 1/1, states modelled relative to the 2/2 genome, the heaviest balanced level is the baseline, copy-number penalties and `--penaltyUnusualCN` count from 2/2, output copy numbers are tetraploid and clonalities are cell fractions. Tumor-normal and tumor-only. Without the flag, calls are unchanged (checked on 8 simulated pairs against the previous version).
+- `##WGD evidence` header line in tumor-normal and tumor-only output: SNV score (log-likelihood ratio of a 2/2 over a 1/1 baseline from somatic SNVs in CN-neutral regions, read from the optional `<TumorID>_somatic.tsv`, never used for calling), a hint when a clone sits at half of the main clone, Bielski et al. 2018 criterion (major CN >= 2 on > 50% of the autosomes), LOH fraction and ploidy; "whole genome duplication is suspected, try to rerun with WGD flag!" when the score is >= 20, LOH > 0.5 or ploidy > 2.7.
+- Tumor-only accepts `--tumorSample` to call one tumor (same as `--normalSample`).
+- `baf_extractor.py pair` and `tumor-only`: `--somatic-vcf` writes the tumor's somatic SNVs (PASS) to `<tumor>_somatic.tsv`.
+- `simulate_cohorts.py`: `--wgd-tumors`, `--wgd-pre-fraction`, `--wgd-pre-snv`, `--somatic-snvs`; truth_samples.tsv has a `wgd` column.
+
 ### Germline
 
 - `--superRecall` restarts from its given value for every sample instead of carrying a raised threshold over to later samples.

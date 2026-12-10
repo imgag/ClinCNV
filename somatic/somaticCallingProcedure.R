@@ -409,8 +409,10 @@ somaticCalling <- function(matrixOfLogFold) {
           
           whichAreFromChr = which(bedFileForCluster[,1] == chrom)
           if (genderOfSamples[germline_sample_no]== "M" & chrom %in% c("chrX", "chrY")) {
-            chrMatrixOfLikeliksOn = form_matrix_of_likeliks_one_sample(1,  matrixOfLogFoldCorrectedSmall[whichAreFromChr,sam_no], localSds[whichAreFromChr], log2((1 - local_purities) + local_purities * local_copy_numbers_used_major))
-            if (sampleInOfftarget) chrMatrixOfLikeliksOff = form_matrix_of_likeliks_one_sample(1, matrixOfLogFoldOffCorrectedExtraSmallValues[which(bedFileForClusterOff[,1] == chrom),sam_no_off], localSdsOff[which(bedFileForClusterOff[,1] == chrom)], log2((1 - local_purities) + local_purities * local_copy_numbers_used_major))
+            # male chrX/chrY: one copy in normal cells; with --WGD two copies in tumor cells are the default
+            expectedMaleXY = log2(((1 - local_purities) + local_purities * local_copy_numbers_used_major) / ifelse(rep(opt$WGD, length(local_purities)), 1 + local_purities, 1))
+            chrMatrixOfLikeliksOn = form_matrix_of_likeliks_one_sample(1,  matrixOfLogFoldCorrectedSmall[whichAreFromChr,sam_no], localSds[whichAreFromChr], expectedMaleXY)
+            if (sampleInOfftarget) chrMatrixOfLikeliksOff = form_matrix_of_likeliks_one_sample(1, matrixOfLogFoldOffCorrectedExtraSmallValues[which(bedFileForClusterOff[,1] == chrom),sam_no_off], localSdsOff[which(bedFileForClusterOff[,1] == chrom)], expectedMaleXY)
           } else {
             chrMatrixOfLikeliksOn = form_matrix_of_likeliks_one_sample(1,  matrixOfLogFoldCorrectedSmall[whichAreFromChr,sam_no], localSds[whichAreFromChr], log2(local_cn_states/2))
             if (sampleInOfftarget) chrMatrixOfLikeliksOff = form_matrix_of_likeliks_one_sample(1, matrixOfLogFoldOffCorrectedExtraSmallValues[which(bedFileForClusterOff[,1] == chrom),sam_no_off], localSdsOff[which(bedFileForClusterOff[,1] == chrom)], log2(local_cn_states/2))
@@ -543,11 +545,12 @@ somaticCalling <- function(matrixOfLogFold) {
             
             
             # BLOCK WITH PENALTIES
-            copy_numbers_for_penalties = 3 - (local_copy_numbers_used_major + local_copy_numbers_used_minor)
+            # penalties start above one extra copy of the default state (3 copies, with --WGD 5)
+            copy_numbers_for_penalties = (2 * wgdBaseline + 1) - (local_copy_numbers_used_major + local_copy_numbers_used_minor)
             copy_numbers_for_penalties[which(copy_numbers_for_penalties > 0)] = 0
             penalties = penaltyForHigherCN * abs(copy_numbers_for_penalties)
             # prior against states that need two independent events (e.g. 3/2), also used in the clone search below
-            penalties = penalties + opt$penaltyUnusualCN * unusualCopyNumberStates(local_copy_numbers_used_major, local_copy_numbers_used_minor)
+            penalties = penalties + opt$penaltyUnusualCN * unusualCopyNumberStates(local_copy_numbers_used_major, local_copy_numbers_used_minor, wgdBaseline)
             priorPenaltiesOfStates = penalties
 
             # same as sweep(toyMatrixOfLikeliks, 2, ..., FUN="+")
@@ -808,11 +811,13 @@ somaticCalling <- function(matrixOfLogFold) {
       snvUpperAndBottom = matrix(NA, nrow=nrow(found_CNVs_total), ncol=2)
       overallPvalues = matrix(NA, nrow=nrow(found_CNVs_total), ncol=1)
       QC_value = "NA"
+      # --WGD: the main clone purity; coverage of the 2/2 default state is (2 + 2 P) / 2 of a diploid genome
+      wgdMainPurity = ifelse(opt$WGD, max(c(0, local_purities)), 0)
       if (nrow(found_CNVs_total) > 0){
         for (i in 1:nrow(found_CNVs_total)) {
-          defaultCN = 2
+          defaultCN = 2 * (1 + wgdMainPurity)
           if (found_CNVs_total[i,1] %in% c("chrX", "chrY") & genderOfSamples[germline_sample_no] == "M") {
-            defaultCN = 1
+            defaultCN = 1 * (1 + wgdMainPurity)
           }
           pvalsSeparateTests = c(NA, NA, NA)
           onTargetCoords <- which(bedFileForCluster[,1] == found_CNVs_total[i,1] & as.numeric(bedFileForCluster[,2]) >= as.numeric(found_CNVs_total[i,2]) & as.numeric(bedFileForCluster[,3]) <= as.numeric(found_CNVs_total[i,3]))
@@ -906,6 +911,15 @@ somaticCalling <- function(matrixOfLogFold) {
         tumor_cn_change = as.numeric(found_CNVs_total[,4]) + as.numeric(found_CNVs_total[,5])
         tumor_cn_state = round(as.numeric(found_CNVs_total[,7]), 2)
         states_for_report = sapply(1:nrow(found_CNVs_total), function(i) {if (tumor_cn_state[i] == 2) return("LOH"); if (tumor_cn_state[i] > 2) return("AMP"); if (tumor_cn_state[i] < 2) return("DEL")})
+        if (opt$WGD) {
+          # copy-neutral states of a tetraploid tumor: 4/0 is LOH, 3/1 an allelic imbalance
+          neutralImbalanced = which(tumor_cn_state == 2 & as.numeric(found_CNVs_total[,5]) > 0)
+          states_for_report[neutralImbalanced] = "IMBALANCE"
+          # clonalities as cell fractions, CN_change as the average copy number over all cells (as without --WGD)
+          found_CNVs_total[,7] = round(as.numeric(found_CNVs_total[,7]) * (1 + wgdMainPurity), 3)
+          found_CNVs_total[,6] = round(wgdCellFraction(as.numeric(found_CNVs_total[,6]), wgdMainPurity), 3)
+          found_CNVs_total[,13] = round(wgdCellFraction(as.numeric(found_CNVs_total[,13]), wgdMainPurity), 3)
+        }
         colnamesForFutureMatrix = c(colnamesForFutureMatrix[1:3], "tumor_CN_change", "state", colnamesForFutureMatrix[4:length(colnamesForFutureMatrix)])
         found_CNVs_total = cbind(found_CNVs_total[,1:3,drop=F], tumor_cn_change, states_for_report, found_CNVs_total[,4:ncol(found_CNVs_total),drop=F],
                                  matrix(CIsOnTarget[,3:2,drop=F], ncol=2), matrix(CIsOnTargetOff[,3:2,drop=F], ncol=2), snvUpperAndBottom, BAFsignature[,3,drop=F], format(round(overallPvalues,5), scientific = F))
@@ -920,8 +934,25 @@ somaticCalling <- function(matrixOfLogFold) {
       fileToOut <- paste0(folder_name, sample_name, paste0("/CNAs_", sample_name, ".txt"))
       fileConn<-file(fileToOut)
       ploidyEst = round(2 + (2 * 2 ** median(matrixOfLogFold[which(!bedFileForCluster[,1] %in% c("chrX", "chrY")),sam_no]) - 2) / ifelse(max(local_purities) == 0, 1, max(local_purities)), 4)
+      reportedClonalities = unique(local_purities)
+      if (opt$WGD) {
+        ploidyEst = round(2 + (2 * (1 + wgdMainPurity) * 2 ** median(matrixOfLogFold[which(!bedFileForCluster[,1] %in% c("chrX", "chrY")),sam_no]) - 2) / ifelse(wgdMainPurity == 0, 1, wgdMainPurity), 4)
+        reportedClonalities = wgdCellFraction(reportedClonalities, wgdMainPurity)
+      }
       estimatedFDR = ifelse(QC_value == "NA", "NA", round(QC_value, 5))
-      writeLines(c(paste0("##ANALYSISTYPE=CLINCNV_TUMOR_NORMAL_PAIR"), paste0( "##", clincnvVersion), paste0("##Analysis finished on: ", Sys.time()),  paste0("##estimated fdr: ", estimatedFDR), paste0("##gender of sample: ", genderOfSamples[germline_sample_no]), paste0("##ploidy: ", ploidyEst), paste0("##clonality by BAF (if != 1): ", paste(round(unique(local_purities), digits=3), collapse=";"), collapse = " ")), fileConn)     
+      # whole genome duplication evidence (somatic SNVs are read only here, they are never used for calling)
+      tumorNameForSNVs = strsplit(sample_name, split="-")[[1]][1]
+      callsForWGD = NULL
+      if (nrow(found_CNVs_total) > 0) {
+        callsForWGD = data.frame(chr=found_CNVs_total[,1], start=as.numeric(found_CNVs_total[,2]), end=as.numeric(found_CNVs_total[,3]),
+                                 major=as.numeric(found_CNVs_total[,"major_CN_allele"]), minor=as.numeric(found_CNVs_total[,"minor_CN_allele"]),
+                                 clonality=as.numeric(found_CNVs_total[,"tumor_clonality"]), stringsAsFactors=F)
+      }
+      wgdLine = tryCatch(wgdEvidenceLine(readSomaticSNVs(opt$bafFolder, tumorNameForSNVs), callsForWGD, reportedClonalities[reportedClonalities > 0],
+                                         bedFileForCluster, opt$WGD, paste0(tumorNameForSNVs, "_somatic.tsv")),
+                         error=function(e) paste("##WGD evidence: NA (error:", conditionMessage(e), ")"))
+      print(wgdLine)
+      writeLines(c(paste0("##ANALYSISTYPE=CLINCNV_TUMOR_NORMAL_PAIR"), paste0( "##", clincnvVersion), paste0("##Analysis finished on: ", Sys.time()),  paste0("##estimated fdr: ", estimatedFDR), paste0("##gender of sample: ", genderOfSamples[germline_sample_no]), paste0("##ploidy: ", ploidyEst), paste0("##clonality by BAF (if != 1): ", paste(round(reportedClonalities, digits=3), collapse=";"), collapse = " "), wgdLine), fileConn)     
       close(fileConn)
       
       if(opt$debug) {
