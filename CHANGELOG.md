@@ -50,6 +50,7 @@ Developed by German Demidov together with Claude (an AI model by Anthropic), sta
 - New modes: `pair` (tumor-normal BAF files at the normal's heterozygous SNVs, tumor counts from a VCF, a multi-sample VCF or the BAM), `tumor-only` (BAF at a panel of common SNPs, from the BAM or a VCF), `build-panel` (common biallelic SNVs from a population sites VCF such as GATK's af-only-gnomad, optionally restricted to a BED). BAM/CRAM counting needs pysam.
 - Writes the final 6-column ClinCNV format (the 1.x output needed an `awk` step) and an IGV track `<sample>_baf.igv` for every BAF file. The 1.x call `baf_extractor.py in.vcf out.tsv minQual` still works.
 - `helper_scripts/build_snp_panels.sh` builds the hg19 and GRCh38 common-SNP panels for tumor-only in one command, streaming GATK's af-only-gnomad files.
+- ClinCNV runs it itself (tumor-normal and tumor-only): a sample without `<sample>.tsv` in `--bafFolder` but with a VCF `<sample>[suffix].vcf(.gz)`, `.gvcf(.gz)` or `.g.vcf(.gz)` there gets its BAF file automatically (`pair` mode when both VCFs of a pair are there, otherwise `vcf` mode, all genotypes for tumors). Samples with neither are analysed without BAFs, as before.
 - Manual: [doc/baf_extraction.md](doc/baf_extraction.md); tests: `helper_scripts/test_baf_extractor.py`.
 
 ### Testing and documentation

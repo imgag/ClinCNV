@@ -1474,3 +1474,122 @@ if (Rcpp_global) {
     FALSE
   })
 }
+
+# ---------------------------------------------------------------------------------------------
+# BAF files from VCFs. ClinCNV reads B-allele frequencies from <sample>.tsv in --bafFolder (the
+# format written by helper_scripts/baf_extractor.py). When that file is missing, but the folder
+# has a VCF of the sample, named <sample><suffix>.vcf / .vcf.gz / .gvcf / .gvcf.gz / .g.vcf /
+# .g.vcf.gz (the suffix may be empty or start with ".", "_" or "-", e.g. Sample1_germline.vcf.gz),
+# baf_extractor.py is run on it and writes <sample>.tsv. Without either the sample has no BAFs.
+#   tumor-normal pair, both VCFs found: pair mode (sites heterozygous in the normal, tumor counts
+#                                       from the tumor VCF at these sites)
+#   otherwise, per sample:             vcf mode; heterozygous SNVs for a normal, all genotypes
+#                                       for a tumor (tumor-only needs homozygous sites too)
+# ---------------------------------------------------------------------------------------------
+vcfExtensionsForBaf = c(".g.vcf.gz", ".gvcf.gz", ".vcf.gz", ".g.vcf", ".gvcf", ".vcf")
+
+# VCF of one sample in the folder, or NULL. A file that also fits a longer sample name of the
+# cohort (Sample1 vs. Sample10 or Sample1_T) belongs to that sample. If several files fit, the
+# shortest suffix wins (Sample1.vcf.gz before Sample1_old.vcf.gz).
+findVcfForBaf <- function(folder, sampleName, allSampleNames) {
+  files = list.files(folder)
+  lowerFiles = tolower(files)
+  hasVcfExtension = Reduce(`|`, lapply(vcfExtensionsForBaf, function(e) endsWith(lowerFiles, e)))
+  files = files[hasVcfExtension]
+  if (length(files) == 0) return(NULL)
+  stripExtension <- function(f) {
+    for (e in vcfExtensionsForBaf) if (endsWith(tolower(f), e)) return(substr(f, 1, nchar(f) - nchar(e)))
+    f
+  }
+  stems = vapply(files, stripExtension, "")
+  fitsName <- function(stem, name) {
+    stem == name | (startsWith(stem, name) & substr(stem, nchar(name) + 1, nchar(name) + 1) %in% c(".", "_", "-"))
+  }
+  candidates = which(vapply(stems, fitsName, TRUE, name = sampleName))
+  longerNames = allSampleNames[nchar(allSampleNames) > nchar(sampleName) & startsWith(allSampleNames, sampleName)]
+  if (length(longerNames) > 0) {
+    candidates = candidates[!vapply(stems[candidates], function(s) any(vapply(longerNames, function(n) fitsName(s, n), TRUE)), TRUE)]
+  }
+  if (length(candidates) == 0) return(NULL)
+  best = candidates[order(nchar(stems[candidates]), stems[candidates])][1]
+  if (length(candidates) > 1) {
+    print(paste("Several VCFs fit sample", sampleName, ":", paste(files[candidates], collapse=", "), "- using", files[best]))
+  }
+  file.path(folder, files[best])
+}
+
+runBafExtractor <- function(args, description) {
+  python = Sys.which("python3")
+  if (python == "") python = Sys.which("python")
+  script = file.path(opt$folderWithScript, "helper_scripts", "baf_extractor.py")
+  if (python == "" | !file.exists(script)) {
+    print(paste("Can not create BAFs for", description, "- python3 or", script, "not found."))
+    return(FALSE)
+  }
+  log = tryCatch(suppressWarnings(system2(python, c(shQuote(script), vapply(args, shQuote, "")), stdout=TRUE, stderr=TRUE)),
+                 error = function(e) {attr(e, "status") = 1; conditionMessage(e)})
+  status = attr(log, "status")
+  if (!is.null(status) && status != 0) {
+    print(paste("baf_extractor.py failed for", description, "- this sample is analysed without BAFs:"))
+    print(tail(log, 5))
+    return(FALSE)
+  }
+  TRUE
+}
+
+# pairs: data frame with tumor names in column 1 and normal names in column 2 (tumor-normal), or
+# NULL; samples: names analysed without a pair (tumor-only). allSampleNames: every sample name of
+# the cohort, to tell Sample1 from Sample10.
+createMissingBafFiles <- function(bafFolder, pairs = NULL, samples = NULL, allSampleNames = c()) {
+  tsvOf <- function(name) file.path(bafFolder, paste0(name, ".tsv"))
+  allSampleNames = unique(c(allSampleNames, samples, if (!is.null(pairs)) c(pairs[,1], pairs[,2])))
+  jobs = list()
+  done = c()
+  if (!is.null(pairs) && nrow(pairs) > 0) {
+    for (i in 1:nrow(pairs)) {
+      tumorName = pairs[i,1]; normalName = pairs[i,2]
+      missing = c(tumor = !file.exists(tsvOf(tumorName)), normal = !file.exists(tsvOf(normalName)))
+      if (!any(missing)) next
+      tumorVcf = findVcfForBaf(bafFolder, tumorName, allSampleNames)
+      normalVcf = findVcfForBaf(bafFolder, normalName, allSampleNames)
+      if (!is.null(tumorVcf) & !is.null(normalVcf)) {
+        jobs[[length(jobs) + 1]] = list(mode = "pair", tumor = tumorName, normal = normalName,
+                                        tumorVcf = tumorVcf, normalVcf = normalVcf, missing = missing)
+        done = c(done, tumorName, normalName)
+      } else {
+        if (missing["normal"] & !is.null(normalVcf) & !normalName %in% done)
+          jobs[[length(jobs) + 1]] = list(mode = "vcf", sample = normalName, vcf = normalVcf, allGenotypes = FALSE)
+        if (missing["tumor"] & !is.null(tumorVcf) & !tumorName %in% done)
+          jobs[[length(jobs) + 1]] = list(mode = "vcf", sample = tumorName, vcf = tumorVcf, allGenotypes = TRUE)
+        done = c(done, if (!is.null(normalVcf)) normalName, if (!is.null(tumorVcf)) tumorName)
+      }
+    }
+  }
+  for (sampleName in setdiff(samples, done)) {
+    if (file.exists(tsvOf(sampleName))) next
+    vcf = findVcfForBaf(bafFolder, sampleName, allSampleNames)
+    if (!is.null(vcf)) jobs[[length(jobs) + 1]] = list(mode = "vcf", sample = sampleName, vcf = vcf, allGenotypes = TRUE)
+  }
+  if (length(jobs) == 0) return(invisible(0))
+  print(paste("Creating", length(jobs), "missing BAF file(s) from VCFs in", bafFolder, "with baf_extractor.py.", Sys.time()))
+  results = parallelLapply(jobs, function(job) {
+    if (job$mode == "pair") {
+      # a BAF file that already exists is kept: write that sample's output to a temporary file
+      outs = c(tumor = tsvOf(job$tumor), normal = tsvOf(job$normal))
+      for (k in names(outs)) if (!job$missing[k]) outs[k] = tempfile(fileext = ".tsv")
+      print(paste("BAFs of pair", job$tumor, "/", job$normal, "from", basename(job$normalVcf), "and", basename(job$tumorVcf)))
+      ok = runBafExtractor(c("pair", "--normal-vcf", job$normalVcf, "--tumor-vcf", job$tumorVcf,
+                             "--normal-out", outs["normal"], "--tumor-out", outs["tumor"]),
+                           paste(job$tumor, "/", job$normal))
+      # a temporary output, or a half-written one of a failed run (it would be read next time)
+      for (k in names(outs)) if (!job$missing[k] | !ok) unlink(c(outs[k], sub("\\.tsv$", "_baf.igv", outs[k])))
+    } else {
+      print(paste("BAFs of", job$sample, "from", basename(job$vcf)))
+      ok = runBafExtractor(c("vcf", "--vcf", job$vcf, "--out", tsvOf(job$sample), if (job$allGenotypes) "--all-genotypes"),
+                           job$sample)
+      if (!ok) unlink(c(tsvOf(job$sample), file.path(bafFolder, paste0(job$sample, "_baf.igv"))))
+    }
+    ok
+  })
+  invisible(sum(unlist(results)))
+}

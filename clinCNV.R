@@ -96,7 +96,7 @@ option_list = list(
               help="maximum number of iterations of variant calling"),
   
   make_option("--bafFolder", type="character", default=NULL, 
-              help="folder where you put BAF frequencies (one per normal, one per tumor sample)"),
+              help="folder with BAF files <sample>.tsv (one per normal, one per tumor sample, from helper_scripts/baf_extractor.py). A sample without one but with a VCF <sample>[suffix].vcf(.gz) or .gvcf(.gz) in this folder gets it from baf_extractor.py automatically (needs python3); samples with neither are analysed without BAFs"),
   
   make_option("--normalSample", type="character", default=NULL, 
               help="name of normal sample to analyse (if only one sample has to be analysed)"),
@@ -493,6 +493,25 @@ if (framework == "somatic") {
   pairs <- read.table(opt$pair, sep=",", stringsAsFactors = F)
   pairs <- data.frame(pairs, ncol=2)
   pairs <- unique(pairs)
+}
+
+# Samples without a BAF file (<sample>.tsv) in --bafFolder get one from their VCF in that folder,
+# if there is one (see createMissingBafFiles in generalHelpers.R); samples with neither have no BAFs
+if (!is.null(opt$bafFolder) & (framework == "somatic" | opt$onlyTumor)) {
+  if (!dir.exists(opt$bafFolder)) {
+    print(paste("--bafFolder", opt$bafFolder, "does not exist."))
+    quit(status = 1)
+  }
+  if (opt$onlyTumor) {
+    createMissingBafFiles(opt$bafFolder, samples = if (!is.null(opt$normalSample)) opt$normalSample else colnames(normal),
+                          allSampleNames = colnames(normal))
+  } else {
+    pairsForBafFiles = pairs[,1:2]
+    if (!is.null(opt$tumorSample) & !is.null(opt$normalSample)) {
+      pairsForBafFiles = pairsForBafFiles[pairsForBafFiles[,1] == opt$tumorSample & pairsForBafFiles[,2] == opt$normalSample,,drop=F]
+    }
+    createMissingBafFiles(opt$bafFolder, pairs = pairsForBafFiles, allSampleNames = c(colnames(normal), colnames(tumor)))
+  }
 }
 
 
