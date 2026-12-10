@@ -451,8 +451,8 @@ returnTreeForCorrelation <- function(coverage.normalised.local, sdsOfGermlineSam
     square_root_of_two <- sqrt(2)
     first_component = coverageNormalisedBySds[left,,drop=F] / (square_root_of_two * sdsOfProbes[left])
     second_component = coverageNormalisedBySds[pairs,,drop=F] / (square_root_of_two * sdsOfProbes[pairs])
-    var_of_u = parallelApply(first_component + second_component, 1, Qn) ** 2
-    var_of_v = parallelApply(first_component - second_component, 1, Qn) ** 2
+    var_of_u = rowQn(first_component + second_component) ** 2
+    var_of_v = rowQn(first_component - second_component) ** 2
     rm(first_component, second_component)
     correlations = (var_of_u - var_of_v) / (var_of_u + var_of_v + 10**-10)
     correlations[which(sdsOfProbes[left] == 0 | sdsOfProbes[pairs] == 0)] = 0
@@ -584,7 +584,7 @@ calculateLocationAndScale <- function(bedFile, coverage, genderOfSamples, autoso
     }
     #clusterExport(cl=cl, varlist=c("whichSamplesUsed", "medianWithoutHomozygous", "EstimateModeSimple"))
     if (!polymorphic) {
-      medians <- parallelApply(coveragesToDealWith[,whichSamplesUsed,drop=F], 1, medianWithoutHomozygous)
+      medians <- rowMediansWithoutHomozygous(coveragesToDealWith[,whichSamplesUsed,drop=F])
     } else {
       medians <- apply(coveragesToDealWith[,whichSamplesUsed,drop=F], 1, EstimateModeSimpleCov)
     }
@@ -623,7 +623,7 @@ calculateLocationAndScale <- function(bedFile, coverage, genderOfSamples, autoso
     coveragesToDealWithStandardized = coveragesToDealWith[,whichSamplesUsed,drop=F]
     coveragesToDealWithStandardized <- sweep(coveragesToDealWithStandardized, 2, sdsOfGermlineSamplesTmp[whichSamplesUsed], FUN="/")
     
-    QNs <- parallelApply(coveragesToDealWithStandardized, 1, Qn)
+    QNs <- rowQn(coveragesToDealWithStandardized)
     if (chrom == "chrX") {
       medianOfSdsForAllProbes = median(sdsResults[autosomes])
       medianOfSdsForX = median(QNs)

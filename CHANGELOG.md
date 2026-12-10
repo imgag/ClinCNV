@@ -11,6 +11,7 @@ Developed by German Demidov together with Claude (an AI model by Anthropic), sta
 - `--visulizationIGV` now turns the IGV tracks off as documented (before, the flag had no effect).
 - `--numberOfThreads`: germline samples are called in parallel (one forked process per sample) and the cohort-wide steps use parallel workers. If workers can not be started or a worker fails, the run continues sequentially. Sequential and parallel results are identical.
 - Germline calling about 6x faster on one thread (README example: 15 min -> 2.5 min, 1.2 min with 4 threads), identical output.
+- Germline preprocessing faster for a single sample (`--normalSample`): row-wise quantiles, medians and Qn of the cohort (filtering, location and scale, neighbour correlations) use C++ when Rcpp is available. README cohort with `--normalSample`, one thread: 51 s -> 30 s (1.x: 95 s), identical output. A start-up self-check falls back to the R code if the C++ results ever differ.
 - Somatic calling about 10x faster (BAF likelihoods, clone search, segment scoring), identical output. Optional C++ code via `Rcpp`, with an R fallback when Rcpp or a compiler is missing.
 
 ### Somatic calling (changes results)
