@@ -13,6 +13,10 @@ if (opt$mosaicism) {
 
 
 
+#load("/Users/gdemidov/Downloads/prepared.RData")
+#opt$folderWithScript = "/Users/gdemidov/Tuebingen/clinCNV_dev_new/ClinCNV/"
+#opt$out = "/Users/gdemidov/Tuebingen/CLL/tmpResults"
+#locationsShiftedLogFoldChanges <- sweep(matrixOfLogFold, 1, locations)
 
 
 vect_of_t_likeliks <- fast_dt_list(ncol(coverage.normalised) - 1)
@@ -62,16 +66,10 @@ if (!is.null(polymorphicRegions)) {
     }
   }
 }
+superRecallThreshold = opt$superRecall
+
 print(paste("Calling started", Sys.time()))
-# Calling of germline samples. Samples are independent, so with a cluster they are called in
-# parallel, one forked process per sample (see parallelLapply() in generalHelpers.R).
-# The loop body is kept as an unevaluated expression and run in this environment for one
-# sample at a time, so it behaves exactly as the former sequential loop over all samples
-# (same variables, `next` still skips a sample). It is byte-compiled once here; otherwise R's
-# JIT would compile the large loop again for every sample.
-solverEnvironment = environment()
-germlineSampleCalling <- compiler::compile(quote(
-for (sam_no in samplesOfThisJob) {
+for (sam_no in 1:ncol(coverage.normalised)) {
   
   outputQCFailed = T
   
@@ -93,12 +91,8 @@ for (sam_no in samplesOfThisJob) {
   }
   print(paste("Working with germline sample", sample_name, Sys.time()))
   
-  # Thresholds start from the user's values for every sample; the re-analysis loop below
-  # only raises them for the current sample, so results do not depend on sample order or
-  # on whether samples are called sequentially or in parallel.
   threshold = opt$scoreG
   minimum_length_of_CNV = opt$lengthG
-  superRecallThreshold = opt$superRecall
   price_per_tile = 1
   main_initial_state <- 3
   
@@ -362,13 +356,12 @@ for (sam_no in samplesOfThisJob) {
           }
           
           ### IGV PLOTTING
-          # coverage of all data points (on- and off-target) of this arm, used by the IGV tracks and plotFoundCNVs()
-          if (sam_no_off) {
-            toyCoverageGermline = c(coverage.normalised[,sam_no], coverage.normalised.off[,sam_no_off])[orderOfBed][which_to_allow]
-          }
           if (opt$visulizationIGV) {
             if(opt$debug) {
               print("START OF IGV PLOTTING")
+            }
+            if (sam_no_off) {
+              toyCoverageGermline = c(coverage.normalised[,sam_no], coverage.normalised.off[,sam_no_off])[orderOfBed][which_to_allow]
             }
             
             outputFileNameCNVs <- paste0(folder_name, sample_name, "/", sample_name, "_cnvs.seg")
@@ -561,18 +554,5 @@ for (sam_no in samplesOfThisJob) {
   found_CNVs_total[which(is.na(found_CNVs_total[,9]) | found_CNVs_total[,9] == "na"),9] = "" 
   write.table(found_CNVs_total, file = fileToOut, quote=F, row.names = F, sep="\t", append = T)
 }
-), env = solverEnvironment)
-
-callGermlineSample <- function(sampleNumber) {
-  assign("samplesOfThisJob", sampleNumber, envir = solverEnvironment)
-  eval(germlineSampleCalling, envir = solverEnvironment)
-  return(TRUE)
-}
-removePartialSampleOutput <- function(sampleNumber) {
-  unlink(paste0(folder_name, colnames(coverage.normalised)[sampleNumber]), recursive = T)
-}
-samplesCalled = parallelLapply(1:ncol(coverage.normalised), callGermlineSample, beforeRetry = removePartialSampleOutput)
-setwd(opt$folderWithScript)
-print(paste("Calling finished", Sys.time()))
 
 

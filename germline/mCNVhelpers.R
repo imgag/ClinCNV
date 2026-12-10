@@ -110,6 +110,18 @@ likelihoodOfGaussianMixture <- function(location, value , sd_to_start, robustPer
   return(list(current_loglik, cluster_weights / sum(cluster_weights), sd_counter))
 }
 
+checkConnectivity = function(covOne, covTwo) {
+  whichBothNonHomo = which(covOne > 0.5 & covTwo > 0.5)
+  newlm1 = rlm(covOne[whichBothNonHomo], covTwo[whichBothNonHomo])
+  newlm2 = rlm(covTwo[whichBothNonHomo], covOne[whichBothNonHomo])
+  QnResid1 = Qn(newlm1$residuals)
+  QnResid2 = Qn(newlm2$residuals)
+  if (length(which(newlm1$residuals > 2.5 * QnResid1)) < 0.05 * length(whichBothNonHomo) | length(which(newlm2$residuals > 2.5 * QnResid2)) < 0.05 * length(whichBothNonHomo)) {
+    return(T)
+  }
+  plot(covOne ~ covTwo, main="CHECKED")
+  return(F)
+}
 
 checkConnectivityMed = function(covOne, covTwo, sampleVariability, sdOne, sdTwo, correlationMedian, percentageToBePolymorphism) {
   whichBothNonHomo = which(covOne > 0.3 & covTwo > 0.3)
@@ -335,6 +347,7 @@ findFinalState <- function(coverageNeededToCheck, toyBedFilePolymorphCurrent, mu
     abline(h=bestLoc ** 2 * bestDivisor)
     dev.off()
   }
+  #plot(density(coverageSummarised, bw='SJ'))
   return(copy_number)
 }
 
@@ -395,6 +408,7 @@ likelihoodForTwoNeighbors = function(sdFirst, sdSecond, locations1, locations2, 
       clusterWeightIJ = sum(gammaNK[k,,])
       if (is.nan(clusterWeightIJ)) {
         return(F)
+        stop("Numerical error of EM algorithm")
       }
       if (!is.na(clusterWeightIJ) | clusterWeightIJ > 0) {
         gammaNK[k,,] = gammaNK[k,,] / (clusterWeightIJ)
@@ -454,7 +468,9 @@ likelihoodForTwoNeighbors = function(sdFirst, sdSecond, locations1, locations2, 
       #return(list(clusterWeights, currentLoglik))
       
       oldBIC = -2 * currentLoglik + log(length(dataOne)) * length(which(clusterWeights != 0))
+      #print(oldBIC)
       while (length(which(clusterWeights != 0)) > 0) {
+        #print(paste("BIC iteration, BIC is equal to", oldBIC))
         print(paste("Number of non zero clusters", length(which(clusterWeights > 0))))
         if (length(which(clusterWeights > 0)) <= 1){
           print(length(which(clusterWeights > 0)) <= 1)

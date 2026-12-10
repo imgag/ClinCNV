@@ -1,13 +1,11 @@
 #!/usr/bin/env Rscript
 set.seed(100)
 options(warn=-1)
-clincnvVersion = paste0("ClinCNV version: v2.0.0")
+clincnvVersion = paste0("ClinCNV version: v1.20.0")
 
 ## CHECK R VERSION
-# getRversion() compares versions properly (the old check parsed version$minor as a number,
-# which breaks for minor versions >= 10). ClinCNV is tested with R 4.x.
-if (getRversion() < "3.3.0") {
-  print("Your R version is too old. We can not guarantee stable work. ClinCNV is tested with R >= 4.0.")
+if (!( (as.numeric(version$major) >= 3 & as.numeric(version$minor) > 2.0) |  as.numeric(version$major) >= 4) ) {
+  print("Your R version is too old. We can not guarantee stable work.")
   print(version)
 }
 
@@ -24,9 +22,7 @@ library(umap)
 library(dbscan)
 
 
-# requireNamespace() is the recommended way to test for an optional package
-# (installed.packages() is slow and may list packages that can not be loaded).
-Rcpp_global = requireNamespace("Rcpp", quietly = TRUE)
+Rcpp_global = "Rcpp" %in% rownames(installed.packages())
 if (Rcpp_global) {library("Rcpp")}
 
 
@@ -96,7 +92,7 @@ option_list = list(
               help="maximum number of iterations of variant calling"),
   
   make_option("--bafFolder", type="character", default=NULL, 
-              help="folder with BAF files <sample>.tsv (one per normal, one per tumor sample, from helper_scripts/baf_extractor.py). A sample without one but with a VCF <sample>[suffix].vcf(.gz) or .gvcf(.gz) in this folder gets it from baf_extractor.py automatically (needs python3); samples with neither are analysed without BAFs"),
+              help="folder where you put BAF frequencies (one per normal, one per tumor sample)"),
   
   make_option("--normalSample", type="character", default=NULL, 
               help="name of normal sample to analyse (if only one sample has to be analysed)"),
@@ -116,11 +112,11 @@ option_list = list(
   make_option("--minimumNumOfElemsInCluster", type="integer", default=10000, 
               help="minimum number of elements in cluster (done for germline), default=100, clustering happens only if number of samples bigger than 3 by number of elements in cluster", metavar="number"),  
   
-  make_option("--visulizationIGV", action="store_false", default=T, 
-              help="specify this flag to skip writing the IGV tracks (writing them slows down the program)"),  
+  make_option("--visulizationIGV", action="store_true", default=T, 
+              help="if you dont need IGV tracks as output, specify this flag (as printing out IGV tracks slows down the program)"),  
   
-  make_option("--clonePenalty", type="integer", default=100, 
-              help="penalty for each additional clone (if you feel that you have some false positive clones, increase this value from default 100; it was 300 before 2026-12)"),  
+  make_option("--clonePenalty", type="integer", default=300, 
+              help="penalty for each additional clone (if you feel that you have some false positive clones, increase this value from default 300)"),  
   
   make_option("--purityStep", type="double", default=2.5, 
               help="step of purity we investigate (from 5% to 100% with the step you specify, default=2.5)", metavar="number"),  
@@ -134,16 +130,13 @@ option_list = list(
   make_option("--mosaicism", action="store_true", default=F, 
               help="if mosaic calling should be performed"),  
   
-  make_option("--minimumPurity", type="double", default=20, 
-              help="minimum purity of the main tumor clone; a value <= 1 is a fraction (0.2), a value > 1 a percent (20) [default %default]"),  
-  
-  make_option("--minimumClone", type="double", default=0.15, 
-              help="minimum cell fraction (raw purity, not relative to the tumor) of any clone; smaller clones are removed from the model. A value <= 1 is a fraction, > 1 a percent [default %default]"),  
+  make_option("--minimumPurity", type="double", default=5, 
+              help="minimum purity for somatic samples"),  
   
   make_option("--superRecall", type="double", default=10000, 
               help="Super recall mode - after calling normal CNVs it tries to find CNVs with any length that are better than pre-specified threshold"),  
   
-  make_option("--clonalityForChecking", type="double", default=0.3, 
+  make_option("--clonalityForChecking", type="double", default=0.4, 
               help="Starting from which clonality BAF-based QC-control has to be applied (no allelic balanced variants with smaller purity will be detected!)"),  
   
   make_option("--shiftToTry", type="integer", default=1, 
@@ -155,26 +148,14 @@ option_list = list(
   make_option("--guideBaseline", type="character", default=NULL, 
               help="For complex samples with potential whole-genome duplication - string denoting which region you suspect to be diploid so tool will take it is a baseline (format chrN:12345-67890)"),  
   
-  make_option("--WGD", action="store_true", default=F, 
-              help="The tumor has a whole genome duplication: its default state is 2/2 (tetraploid) instead of 1/1, so no diploid region is needed as an anchor. Only for one sample: needs --tumorSample (and --normalSample in tumor-normal mode). See doc/somatic_CNA_analysis.md, Whole genome duplication."),  
-  
   make_option("--notComplexTumor", action="store_true", default=F, 
               help="Sometimes some CNAs happen in the same region twice and leave the signature unrecognizable by simple models. Specify this flag if you don't want the 2nd CNAs to be recognized by ClinCNV."),  
   
-  make_option("--penaltyHigherCopy", type="double", default=1, 
+  make_option("--pnealtyHigherCopy", type="double", default=1, 
               help="How big should be penalty for higher copy? This is penalty for each additional copy, one per CNV. (smaller values: more big copy-number allowed, lower clonal cancer cell fraction)"),  
   
-  make_option("--penaltyHigherCopyOneSegment", type="double", default=0.003, 
+  make_option("--pnealtyHigherCopyOneSegment", type="double", default=0.01, 
               help="How big should be penalty for higher copy? This is penalty for each additional copy, one per region in CNV. (smaller values: more big copy-number allowed, lower clonal cancer cell fraction)"),  
-  
-  make_option("--penaltyUnusualCN", type="double", default=100, 
-              help="Prior penalty (log-likelihood units, one per CNA) for allele-specific states that need two independent events: both alleles changed, except the single-event states 0/0, 2/0 and 2/2 (e.g. 3/2, 4/3, 3/3, 3/0). Amplifications of one allele (n/1, e.g. 15/1) are not affected."),  
-  
-  make_option("--pnealtyHigherCopy", type="double", default=NA, 
-              help="deprecated misspelled alias of --penaltyHigherCopy"),  
-  
-  make_option("--pnealtyHigherCopyOneSegment", type="double", default=NA, 
-              help="deprecated misspelled alias of --penaltyHigherCopyOneSegment"),  
   
   make_option("--par", type="character", default="NO", 
               help="coordinates of chrX paralogous regions (format chrX:60001-2699520;chrX:154931044-155260560 )"),  
@@ -204,19 +185,13 @@ option_list = list(
               help="Remove less GC extreme regions, useful for panels, almost does not effect for genomes"),
 
   make_option("--denoise", type="double", default=0, 
-              help="germline: strength of the robust PCA noise removal (lambda multiplier, higher = more removed); tumor-normal and tumor-only: any value > 0 turns on CNA-safe denoising, the number of noise components is chosen from the data. 0 = off [default %default]"),  
+              help="number of components of noise to remove, default=0 (no noise removal)"),  
   
   make_option(c("-d","--debug"), action="store_true", default=FALSE, help="Print debugging information while running.")
 ); 
 
 opt_parser = OptionParser(option_list=option_list);
 opt = parse_args(opt_parser);
-# --minimumPurity and --minimumClone accept a fraction (<= 1) or a percent (> 1); internally both are percents
-if (opt$minimumPurity <= 1) opt$minimumPurity = 100 * opt$minimumPurity
-if (opt$minimumClone <= 1) opt$minimumClone = 100 * opt$minimumClone
-# old misspelled flags still work
-if (!is.na(opt$pnealtyHigherCopy)) opt$penaltyHigherCopy = opt$pnealtyHigherCopy
-if (!is.na(opt$pnealtyHigherCopyOneSegment)) opt$penaltyHigherCopyOneSegment = opt$pnealtyHigherCopyOneSegment
 opt$folderWithScript = normalizePath(opt$folderWithScript)
 print(paste("We run script located in folder" , opt$folderWithScript, ". Please, specify ABSOLUTE paths, relative paths do not work for every machine. If everything crashes, please, check the correctness of this path first."))
 
@@ -224,41 +199,15 @@ print(paste("We run script located in folder" , opt$folderWithScript, ". Please,
 
 
 
-# Tumor-only mode calls one sample given with --normalSample; --tumorSample works there too
-if (opt$onlyTumor & !is.null(opt$tumorSample)) {
-  if (!is.null(opt$normalSample) && opt$normalSample != opt$tumorSample) {
-    print("In tumor-only mode --tumorSample and --normalSample name the same sample (the tumor to call). Please give only --tumorSample.")
-    quit(status = 1)
-  }
-  opt$normalSample = opt$tumorSample
-  opt$tumorSample = NULL
-  opt$wgdTumorOnlySample = opt$normalSample
-}
-# --WGD is a decision about one tumor, so that tumor has to be named
-if (opt$WGD) {
-  if (!opt$onlyTumor & (is.null(opt$tumor) | is.null(opt$tumorSample) | is.null(opt$normalSample))) {
-    print("--WGD needs --tumorSample and --normalSample (tumor-normal mode): the flag is set for one tumor at a time.")
-    quit(status = 1)
-  }
-  if (opt$onlyTumor & is.null(opt$wgdTumorOnlySample)) {
-    print("--WGD needs --tumorSample (tumor-only mode): the flag is set for one tumor at a time.")
-    quit(status = 1)
-  }
-  print("--WGD: the default state of this tumor is 2/2 (tetraploid), copy numbers are reported in absolute tetraploid terms.")
-}
-
 if (is.null(opt$normal) | is.null(opt$bed)) {
   print("You need to specify file with normal coverages and bed file path at least. Here is the help:")
   print_help(opt_parser)
-  quit(status = 1)
+  quit()
 }
 
 
 setwd(opt$folderWithScript)
 source(paste0(opt$folderWithScript, "/generalHelpers.R"))
-source(paste0(opt$folderWithScript, "/somatic/wgdEvidence.R"))
-# header line written into somatic outputs when --denoise is used (NULL = no line)
-somaticDenoiseLine = NULL
 
 ### PLOTTING OF PICTURES (DOES NOT REALLY NECESSARY IF YOU HAVE IGV SEGMENTS)
 plottingOfPNGs = F
@@ -302,12 +251,18 @@ if (opt$onlyTumor) {
 }
 
 
+#no_cores <- min(detectCores() - 1, as.numeric(opt$numberOfThreads))
+#cl<-makeCluster(no_cores, type="FORK")
+#registerDoParallel(cl)
 
 
-# Start the parallel backend (see startParallelBackend() in generalHelpers.R). If the cluster
-# can not be started, cl stays NULL and everything runs sequentially with the same results.
+cl = NULL
+
 print("START cluster allocation.")
-cl = startParallelBackend(opt$numberOfThreads)
+no_cores <- min(detectCores() - 1, as.numeric(opt$numberOfThreads))
+cl = makeCluster(no_cores, type="FORK")
+registerDoParallel(cl)
+print("Cluster allocated.")
 print("END cluster allocation.")
 
 ### READING DATA
@@ -349,6 +304,7 @@ if (length(whichBedIsNA) > 0)
   bedFile = bedFile[-whichBedIsNA,]
 
 normal <- ReadFileFast(opt$normal, header=T)
+#colnames(normal) = c("chr","start","end", 1:(ncol(normal) - 3))
 colnames(normal) = cutX(colnames(normal))
 if (!startsWith(normal[,1], "chr") & !opt$colNum == 1)
   normal[,1] <- paste0("chr", normal[,1])
@@ -360,7 +316,7 @@ if (length(whichBedIsNA) > 0)
 
 if (!opt$colNum == 1) {
   if (!checkBedAndCoverageValidity(bedFile, normal)) {
-    quit(status = 1)
+    quit()
   }
 }
 
@@ -382,7 +338,7 @@ if (framework == "somatic") {
   if (length(whichBedIsNA) > 0)
     tumor = tumor[-whichBedIsNA,]
   if (!checkBedAndCoverageValidity(bedFile, tumor)) {
-    quit(status = 1)
+    quit()
   }
   tumor <- as.matrix(tumor[,opt$colNum:ncol(tumor)])
   tumor = checkForDuplicatesAndRemove(tumor, opt$tumorSample)
@@ -422,7 +378,7 @@ if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
     }
   })
   whichBedOffIsNA <- which(is.na(bedFileOfftarget[,4]) | (!bedFileOfftarget[,1] %in% presentedChromsOff[numberOfElemsInEachChromosomeOff]))
-  if (length(whichBedOffIsNA) > 0) bedFileOfftarget = bedFileOfftarget[-whichBedOffIsNA,]
+  bedFileOfftarget = bedFileOfftarget[-whichBedOffIsNA,]
   
   normalOff <- ReadFileFast(opt$normalOfftarget, header=T)
   colnames(normalOff) = cutX(colnames(normalOff))
@@ -430,9 +386,9 @@ if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
     normalOff[,1] <- paste0("chr", normalOff[,1])
   
   normalOff <- normalOff[order(normalOff[,1], as.numeric(normalOff[,2])),]
-  if (length(whichBedOffIsNA) > 0) normalOff <- normalOff[-whichBedOffIsNA,]
+  normalOff <- normalOff[-whichBedOffIsNA,]
   if (!checkBedAndCoverageValidity(bedFileOfftarget, normalOff)) {
-    quit(status = 1)
+    quit()
   }
   normalOff <- as.matrix(normalOff[,opt$colNum:ncol(normalOff)])
   # remain only samples that are in Normal cohort 
@@ -452,9 +408,9 @@ if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
       tumorOff[,1] <- paste0("chr", tumorOff[,1])
     tumorOff <- tumorOff[order(tumorOff[,1], as.numeric(tumorOff[,2])),]
     # remain only samples that are in Tumor cohort 
-    if (length(whichBedOffIsNA) > 0) tumorOff <- tumorOff[-whichBedOffIsNA,]
+    tumorOff <- tumorOff[-whichBedOffIsNA,]
     if (!checkBedAndCoverageValidity(bedFileOfftarget, tumorOff)) {
-      quit(status = 1)
+      quit()
     }
     tumorOff <- as.matrix(tumorOff[,opt$colNum:ncol(tumorOff)])
     tumorOff <- tumorOff[,which(colnames(tumorOff) %in% colnames(tumor))]
@@ -478,7 +434,7 @@ if (length(rowsToRemove) > 0) {
     tumor <- tumor[-rowsToRemove,]
 }
 if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
-  rowsToRemove <- cleanDatasetFromLowCoveredFiles(normalOff, bedFileOfftarget)
+  rowsToRemove <- cleanDatasetFromLowCoveredFiles(normalOff, bedFile)
   if (length(rowsToRemove) > 0) {
     normalOff = normalOff[-rowsToRemove,]
     if (frameworkOff == "offtarget")
@@ -493,25 +449,6 @@ if (framework == "somatic") {
   pairs <- read.table(opt$pair, sep=",", stringsAsFactors = F)
   pairs <- data.frame(pairs, ncol=2)
   pairs <- unique(pairs)
-}
-
-# Samples without a BAF file (<sample>.tsv) in --bafFolder get one from their VCF in that folder,
-# if there is one (see createMissingBafFiles in generalHelpers.R); samples with neither have no BAFs
-if (!is.null(opt$bafFolder) & (framework == "somatic" | opt$onlyTumor)) {
-  if (!dir.exists(opt$bafFolder)) {
-    print(paste("--bafFolder", opt$bafFolder, "does not exist."))
-    quit(status = 1)
-  }
-  if (opt$onlyTumor) {
-    createMissingBafFiles(opt$bafFolder, samples = if (!is.null(opt$normalSample)) opt$normalSample else colnames(normal),
-                          allSampleNames = colnames(normal))
-  } else {
-    pairsForBafFiles = pairs[,1:2]
-    if (!is.null(opt$tumorSample) & !is.null(opt$normalSample)) {
-      pairsForBafFiles = pairsForBafFiles[pairsForBafFiles[,1] == opt$tumorSample & pairsForBafFiles[,2] == opt$normalSample,,drop=F]
-    }
-    createMissingBafFiles(opt$bafFolder, pairs = pairsForBafFiles, allSampleNames = c(colnames(normal), colnames(tumor)))
-  }
 }
 
 
@@ -550,7 +487,7 @@ ends_of_chroms <- lstOfChromBorders[[3]]
 for (chrom in unique(bedFile[,1])) {
   if (ends_of_chroms[[chrom]] < max(bedFile[bedFile[,1] == chrom,3])) {
     print("Coordinates in BED file are outside of the cytobands! Please check if your cytobands file matches your reference genome version!")
-    quit(status = 1)
+    quit()
   }
 }
 
@@ -671,12 +608,14 @@ if (length(regionsToFilerOutOn)>0) {
 }
 outputQCFailed = F
 
+#print("These regions will be filtered out:")
+#print(bedPositionsThatWillBeFiltered)
 
 if (frameworkOff == "offtarget" | frameworkOff == "offtargetGermline") {
   if (frameworkOff == "offtarget") {
-    regionsToFilerOutOff = findRegionsToFilerOutDueSystematicallyLowCoverage(normalOff, tumorOff)
+    regionsToFilerOutOff = findRegionsToFilerOutDueSystematicallyLowCoverage(normal, tumor)
   } else {
-    regionsToFilerOutOff = findRegionsToFilerOutDueSystematicallyLowCoverage(normalOff)
+    regionsToFilerOutOff = findRegionsToFilerOutDueSystematicallyLowCoverage(normal)
   }
   if (length(regionsToFilerOutOff) > 0){
     normalOff = normalOff[-regionsToFilerOutOff,] + 10**-20
@@ -760,7 +699,7 @@ if (opt$sex != "" & !is.null(opt$normalSample)) {
       print("--sex flag should be specified as M or F, and your flag is specified as")
       print(opt$sex)
       print("I quit.")
-      quit(status = 1)
+      quit()
     }
   } else {
     print("Your normalSample is not in the gender table! Thus, sex is not changed.")
@@ -768,7 +707,7 @@ if (opt$sex != "" & !is.null(opt$normalSample)) {
 } else {
   if (opt$sex != "" & is.null(opt$normalSample)) {
     print("When you specify --sex flag, you need also to specify a sample name. I quit.")
-    quit(status = 1)
+    quit()
   }
 }
 
@@ -789,6 +728,11 @@ if (framework == "germline") {
   }
   
   for (cluster in unique(clustering)) {
+    #if (cluster == -1) {
+    #  print(paste("Samples from trio mode that are presented in trios.txt but do not have a full family in file", opt$normal , "will be excluded."))
+    #  print(colnames(normal)[which(clustering == -1)])
+    #  next
+    #}
     
     
 
@@ -812,6 +756,7 @@ if (framework == "germline") {
     
     
     
+    #clusterExport(cl, c('EstimateModeSimple', 'bedFile', 'genderOfSamples', "lehmanHodges", 'Qn'))
     
     
     polymorphicRegions = NULL
@@ -825,7 +770,7 @@ if (framework == "germline") {
       print("Since polymorphicCalling option was not YES or NO, we interpret the value as a path to file")
       print(opt$polymorphicCalling)
       print("If ClinCNV fails now, then check the path to the file! It should have at least 3 columns: chrom, start, end. IT SHOULD NOT HAVE A HEADER!")
-      polymorphicRegions = read.table(opt$polymorphicCalling, header=F, stringsAsFactors=F)
+      polymorphicRegions = read.table(opt$polymorphicCalling, header=F)
       polymorphicRegions = polymorphicRegions[,1:3]
     }
     
@@ -838,29 +783,14 @@ if (framework == "germline") {
     
     autosomes <- which(!bedFile[,1] %in% c("chrX", "chrY", "X", "Y"))
     
+    #medians <- parSapply(cl=cl, 1:nrow(coverage), function(i) {EstimateModeSimple(coverage[i,], bedFile[i,1], FindRobustMeanAndStandardDeviation)})
     print(paste("We start estimation of parameters of germline cohort. It may take some time. Cluster of samples being analysed:", cluster, Sys.time()))
     mediansAndSds = calculateLocationAndScale(bedFile, coverage, genderOfSamples, autosomes)
     coverage.normalised = sweep(coverage, 1, mediansAndSds[[1]][,1] + 10**-40, FUN="/")
     rm(coverage)
 	
 
-	if (opt$denoise > 0 & opt$onlyTumor) {
-		# tumors are part of this matrix: robust PCA would shrink arm-level and recurrent CNAs,
-		# so tumor-only uses the CNA-safe denoising (autosomes only), see denoise_somatic_matrix
-		print("You requested denoising of your data (tumor-only).")
-		autosomesForDenoise = which(!bedFile[,1] %in% c("chrX", "chrY"))
-		denoised = denoise_somatic_matrix(bedFile[autosomesForDenoise,], coverage.normalised[autosomesForDenoise,] ^ 2)
-		coverage.normalised[autosomesForDenoise,] = sqrt(denoised$coverage)
-		# re-estimate the region and sample noise levels on the denoised data (otherwise the calls
-		# would still use the noise level of the raw data), re-centre the denoised regions
-		denoisedScale = calculateLocationAndScale(bedFile, coverage.normalised, genderOfSamples, autosomes)
-		coverage.normalised[autosomesForDenoise,] = sweep(coverage.normalised[autosomesForDenoise,,drop=F], 1, denoisedScale[[1]][autosomesForDenoise,1] + 10**-40, FUN="/")
-		mediansAndSds[[1]][,2] = denoisedScale[[1]][,2]
-		mediansAndSds[[2]] = denoisedScale[[2]]
-		rm(denoisedScale)
-		somaticDenoiseLine = paste0("##denoising (autosomes, on-target): ", denoised$components, " noise component(s) removed")
-		rm(denoised)
-	} else if (opt$denoise > 0) {
+	if (opt$denoise > 0) {
 		print("You requested denoising of your data.")
 		coverage.normalised = sqrt(denoise_input_matrix(bedFile, coverage.normalised ^ 2, genderOfSamples, opt$denoise))
 	}
@@ -881,7 +811,7 @@ if (framework == "germline") {
       
       autosomesOff = which(!bedFileOfftarget[,1] %in% c("chrX", "chrY"))
       mediansAndSdsOff = calculateLocationAndScale(bedFileOfftarget, coverageOff, genderOfSamplesOff, autosomesOff)
-      coverage.normalised.off = sweep(coverageOff, 1, mediansAndSdsOff[[1]][,1] + 10**-40, FUN="/")
+      coverage.normalised.off = sweep(coverageOff, 1, mediansAndSds[[1]][,1] + 10**-40, FUN="/")
       rm(coverageOff)
       gc()
       sdsOfProbesOff = trimValues(as.numeric(mediansAndSdsOff[[1]][,2]), 0.01)
@@ -901,10 +831,7 @@ if (framework == "germline") {
       source(paste0(opt$folderWithScript, "/germline/germlineSolver.R"),local=TRUE)
     }
   }
-  if (framework == "germline" | !is.null(opt$triosFile)) {
-    stopParallelBackend()
-    quit()
-  }
+  if (framework == "germline" | !is.null(opt$triosFile)) quit()
 }
 
 
@@ -943,5 +870,3 @@ for (cluster in unique(clustering)) {
 }
 
 
-
-stopParallelBackend()
