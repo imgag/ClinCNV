@@ -8,7 +8,7 @@ Tumor-normal mode looks for the diploid baseline among chromosome arms whose BAF
 
 ## Before / after
 
-Tumor-normal, 25 pairs each (`sim40`: 40 pairs), cohorts as in [denoise.md](denoise.md). "Wrong baseline" = tumors with target precision < 0.7. Event recall and CN from `compare_simulation.py`; clone structure: number of clones right and each within 0.05.
+Tumor-normal, 25 pairs each (`sim40`: 40 pairs), cohorts as in [systematic_noise_removal_performance.md](systematic_noise_removal_performance.md). "Wrong baseline" = tumors with target precision < 0.7. Event recall and CN from `compare_simulation.py`; clone structure: number of clones right and each within 0.05.
 
 | cohort | wrong baseline | target sens. | target prec. | event recall | CN correct | right clone structure |
 |---|---|---|---|---|---|---|
@@ -27,4 +27,4 @@ Tumor-normal, 25 pairs each (`sim40`: 40 pairs), cohorts as in [denoise.md](deno
 | realistic, noisy, `--denoise`, before | 2 | 0.978 | 0.794 | 0.944 | 0.896 | 17/25 |
 | realistic, noisy, `--denoise`, after | 0 | 0.978 | 0.989 | 0.944 | 0.958 | 18/25 |
 
-The numbers in [denoise.md](denoise.md) were measured before this fix; the wrong baselines there are this bug, not denoising.
+The full-run numbers in [systematic_noise_removal_performance.md](systematic_noise_removal_performance.md) are measured with this fix.

@@ -243,6 +243,32 @@ def tumor_only_section(L, rows, to_runs, label, out):
     L.append("")
 
 
+def noise_section(L, rows, label, specs, report):
+    """Summary tables for runs on the same tumors with/without systematic noise and --denoise:
+    one for tumor-normal (starting with the main run) and one for tumor-only runs, if any."""
+    runs = {"tumor_normal": [("tumor-normal", rows)], "tumor_only": []}
+    for spec in specs:
+        path, _, lab = spec.partition("=")
+        sim, res, mode = path.split(":")
+        runs[mode].append((lab or res, analyse(sim, res, mode)[1]))
+    L.append("## Systematic noise and `--denoise` (%s, same tumors)\n" % label)
+    L.append("The same tumors with and without simulated systematic noise (`--somatic-noise-factors 3 "
+             "--somatic-noise-sd 0.1 --tumor-batch-sd 0.1`: per-target noise profiles with a random weight per "
+             "sample plus one profile shared by all tumors, about twice the noise of the log ratios), called "
+             "without and with `--denoise 1`. Genome-wide plots and cohorts with arm-level and recurrent CNAs: "
+             "[%s](%s).\n" % (report, report))
+    for mode, title in (("tumor_normal", "Tumor-normal"), ("tumor_only", "Tumor-only (normal background)")):
+        rr_list = runs[mode]
+        if len(rr_list) < 2:
+            continue
+        L.append("### %s\n" % title)
+        L.append("| metric | " + " | ".join(l for l, _ in rr_list) + " |\n" + "|---" * (len(rr_list) + 1) + "|")
+        sums = [dict(summary_metrics(rr)) for _, rr in rr_list]
+        for k, _ in summary_metrics(rows):
+            L.append("| %s | " % k + " | ".join(d.get(k, "-") for d in sums) + " |")
+        L.append("")
+
+
 def plot_comparison(base_rows, rows, base_label, label, path):
     fig, axes = plt.subplots(1, 2, figsize=(9, 4.5), sharey=True)
     for ax, rr, lab in ((axes[0], base_rows, base_label), (axes[1], rows, label)):
@@ -408,6 +434,11 @@ def main():
     ap.add_argument("--tumor-only", action="append", default=[], metavar="RES[=LABEL]",
                     help="ClinCNV --out folder of a --onlyTumor run on the same tumors, for a tumor-only vs. "
                     "tumor-normal section; can be given several times")
+    ap.add_argument("--noise-run", action="append", default=[], metavar="SIM:RES:MODE=LABEL",
+                    help="a run for the systematic noise / --denoise section: simulation folder (the same tumors, "
+                    "possibly with --somatic-noise-*), ClinCNV --out folder, tumor_normal or tumor_only; repeatable")
+    ap.add_argument("--noise-report", default="systematic_noise_removal_performance.md",
+                    help="report linked from the --denoise section")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     bed, rows = analyse(args.sim, args.res)
@@ -482,8 +513,13 @@ def main():
     if to_runs:
         tumor_only_section(L, rows, to_runs, args.label, args.out)
 
+    if args.noise_run:
+        noise_section(L, rows, args.label, args.noise_run, args.noise_report)
+
     if args.notes:
         L.append(open(args.notes).read().rstrip() + "\n")
+    if to_runs or args.noise_run or args.notes:
+        L.append("## Details (%s)\n" % args.label)
     L.append("### CNAs by type\n")
     if base_by_type is None:
         L.append("| type (major/minor) | found | CN correct among found |\n|---|---|---|")
