@@ -615,8 +615,11 @@ somaticCalling <- function(matrixOfLogFold) {
                 } else {
                   reverseFunctionUsedToTransform = function(x, chroms) {return(2 ** (x + 1))}
                 }
+                # --WGD: IGV tracks show the average copy number over all cells (CN_change of the output)
+                igvScale = ifelse(opt$WGD, 1 + max(c(0, local_purities)), 1)
+                reverseFunctionForIGV = function(x, chroms) {return(igvScale * reverseFunctionUsedToTransform(x, chroms))}
                 outputSegmentsAndDotsFromListOfCNVs(toyBedFile, found_CNVs, start, end, outputFileNameCNVs, 
-                                                    outputFileNameDots, sample_name, toyLogFoldChange, reverseFunctionUsedToTransform, local_cn_states, toySds, outputQCFailed)
+                                                    outputFileNameDots, sample_name, toyLogFoldChange, reverseFunctionForIGV, local_cn_states * igvScale, toySds, outputQCFailed)
               }
               outputQCFailed = F
               if(opt$debug) {
@@ -641,7 +644,7 @@ somaticCalling <- function(matrixOfLogFold) {
               cnvsToWriteOut <- plotFoundCNVsNew(sam_no, found_CNVs, toyLogFoldChange, toyBedFile, output_of_plots, chrom, 
                                                  local_cn_states, local_copy_numbers_used_major, local_copy_numbers_used_minor, local_purities, 
                                                  local_copy_numbers_used_major_second, local_copy_numbers_used_minor_second, local_purities_second,
-                                                 toySizesOfPointsFromLocalSds, plottingOfPNGs, medianLikelihoods)
+                                                 toySizesOfPointsFromLocalSds, plottingOfPNGs, medianLikelihoods, max(c(0, local_purities)))
               if (found_CNVs[1,1] != -1000) {
                 found_CNVs_total = rbind(found_CNVs_total, cnvsToWriteOut)
               }
@@ -685,8 +688,8 @@ somaticCalling <- function(matrixOfLogFold) {
               print(found_CNVs_total[which((as.numeric(found_CNVs_total[,4]) == 0 & as.numeric(found_CNVs_total[,9]) < 10 & as.numeric(found_CNVs_total[,6]) > 0.5)),,drop=F])
               found_CNVs_total = found_CNVs_total[which(!(as.numeric(found_CNVs_total[,4]) == 0 & as.numeric(found_CNVs_total[,9]) < 10 & as.numeric(found_CNVs_total[,6]) > 0.5)),,drop=F]
             }
-            makeBarplot(allPotentialPurities, found_CNVs_total, sample_name)
-            plotChromosomalLevelInstabs(found_CNVs_total, left_borders, right_borders, ends_of_chroms, genderOfSamples[germline_sample_no], sample_name)
+            makeBarplot(allPotentialPurities, found_CNVs_total, sample_name, max(c(0, local_purities)))
+            plotChromosomalLevelInstabs(found_CNVs_total, left_borders, right_borders, ends_of_chroms, genderOfSamples[germline_sample_no], sample_name, max(c(0, local_purities)))
           }
           
           break}

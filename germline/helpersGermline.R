@@ -105,15 +105,17 @@ qcControl <- function(sam_no, toyMatrixOfLogFold, toyLocalSds, toyMultipliersDue
 
 
 
-plotFoundCNVs <- function(found_CNVs, toyLogFoldChange, toyBedFile, outputFolder, chrom, cn_states, toySizesOfPointsFromLocalSds, alleleFrequency, plottingOfPNGs) {
+plotFoundCNVs <- function(found_CNVs, toyLogFoldChange, toyBedFile, outputFolder, chrom, cn_states, toySizesOfPointsFromLocalSds, alleleFrequency, plottingOfPNGs, stateLabels = cn_states) {
   vector_of_states <- cn_states
+  # stateLabels: copy numbers shown in plot titles, file names and axis (tumor-only --WGD shows the
+  # average copy number of the output); the returned table always uses cn_states
   cnvsToOutput <- matrix(0, nrow=0, ncol=9)
   if (nrow(found_CNVs) > 0) {
     for (s in 1:nrow(found_CNVs)) {
-      CNV_name <- paste(chrom, toyBedFile[found_CNVs[s,2],2], toyBedFile[found_CNVs[s,3],3], "CN:", vector_of_states[found_CNVs[s,4]], "-2ln(loglik):", found_CNVs[s,1], 
+      CNV_name <- paste(chrom, toyBedFile[found_CNVs[s,2],2], toyBedFile[found_CNVs[s,3],3], "CN:", stateLabels[found_CNVs[s,4]], "-2ln(loglik):", found_CNVs[s,1], 
                         ", number of regions:", found_CNVs[s,3] - found_CNVs[s,2] + 1 ,
                         ", length:", toyBedFile[found_CNVs[s,3],3] - toyBedFile[found_CNVs[s,2],2])
-      CNV_name_to_write <- paste(colnames(toyLogFoldChange)[sam_no],  chrom, toyBedFile[found_CNVs[s,2],2], toyBedFile[found_CNVs[s,3],3], "CN",vector_of_states[found_CNVs[s,4]], sep="_")
+      CNV_name_to_write <- paste(colnames(toyLogFoldChange)[sam_no],  chrom, toyBedFile[found_CNVs[s,2],2], toyBedFile[found_CNVs[s,3],3], "CN",stateLabels[found_CNVs[s,4]], sep="_")
       
       
       vectorOfGeneNames = c()
@@ -158,7 +160,7 @@ plotFoundCNVs <- function(found_CNVs, toyLogFoldChange, toyBedFile, outputFolder
         plot(toyLogFoldChange[plot_st:plot_fn], main=CNV_name, ylab="Copy Number", xlab=(paste("CNV within Chromosome Arm" )),
              ylim=c(0, 3), cex=toySizesOfPointsFromLocalSds[plot_st:plot_fn], yaxt='n')
         
-        axis(side = 2, at = sqrt(cn_states/2), labels = cn_states)
+        axis(side = 2, at = sqrt(cn_states/2), labels = stateLabels)
         abline(v=c(st - plot_st, st - plot_st + fn - st + 1), col="red")
         
         

@@ -280,11 +280,20 @@ def main():
         copy_image(os.path.join(folder, sub + "_CNAs_plot.png"), os.path.join(args.out, dst), 1600)
         L += ["**`%s_CNAs_plot.png`, %s**" % (sub, label), "", "![%s](%s)" % (dst, dst), ""]
     L += ["Top panel: tumor BAF at the normal's heterozygous SNPs, with the expected BAFs of the calls. "
-          "Middle: coverage log-ratio with the call levels. Bottom: major and minor copy number of each call. "
+          "Middle: coverage as the average copy number over all cells (`CN_change` of the output), with the call "
+          "levels; the solid purple line is the baseline, 2 without `--WGD` and 2 (1 + P) with it (3.1 here). "
+          "Bottom: minor (lower bar) and major copy number of each call; the solid line is the default state, "
+          "2 copies without `--WGD` and 4 with it, blue = gain, red = loss relative to it. "
           "Without `--WGD`, the calls sit in two clones (0.7 and 0.325) with copy numbers 1/0, 2/0 and 2/1. "
           "With `--WGD`, the same segments become single-clone tetraploid states (2/0, 4/0, 3/2, 2/1) at purity "
           "0.55. Coverage and BAF fit equally well, only the reading differs. The chrX calls in the `--WGD` run are "
           "false; male and female chrX are noisier under `--WGD`.", ""]
+    L += ["**Clonality barplots** (`<sample>_clonalityBarplot.png`, length of LOH, gains, high gains and losses "
+          "per clone; with `--WGD` counted from 4 copies, clones as cell fractions):", ""]
+    for label, res, tag in (("without --WGD", args.res, "default"), ("with --WGD", args.res_wgd, "wgd")):
+        dst = "%s_%s_clonalityBarplot.png" % (first, tag)
+        copy_image(os.path.join(res, "somatic", sub, sub + "_clonalityBarplot.png"), os.path.join(args.out, dst), 1600)
+        L += ["%s:" % label, "", "![%s](%s)" % (dst, dst), ""]
     L += ["**Clonality heatmaps** (`<sample>_clonality.png`, likelihood of pairs of purities over all CNAs; "
           "blue = better):", "", "| tumor | without --WGD | --WGD |", "|---|---|---|"]
     for name in tumors:
