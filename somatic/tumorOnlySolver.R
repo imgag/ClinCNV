@@ -546,9 +546,11 @@ for (sam_no in 1:ncol(coverage.normalised)) {
           
           outputFileNameCNVs <- paste0(folder_name, sample_name, "/", sample_name, "_cnvs.seg")
           outputFileNameDots <- paste0(folder_name, sample_name, "/", sample_name, "_cov.seg")
-          reverseFunctionUsedToTransform = function(x, chrom) {return((2 * x ** 2))}
+          # --WGD: IGV tracks show the average copy number over all cells (CN_change of the output)
+          igvScale = ifelse(opt$WGD, 1 + max(c(0, local_purities)), 1)
+          reverseFunctionUsedToTransform = function(x, chrom) {return(igvScale * (2 * x ** 2))}
           outputSegmentsAndDotsFromListOfCNVs(toybedFileFiltered, found_CNVs, start, end, outputFileNameCNVs, 
-                                              outputFileNameDots, sample_name, toyCoverageGermline, reverseFunctionUsedToTransform, local_cn_states, sdsForOutput[which_to_allow], outputQCFailed)
+                                              outputFileNameDots, sample_name, toyCoverageGermline, reverseFunctionUsedToTransform, local_cn_states * igvScale, sdsForOutput[which_to_allow], outputQCFailed)
           outputQCFailed = F
           if(opt$debug) {
             print("END OF IGV PLOTTING")
@@ -561,8 +563,11 @@ for (sam_no in 1:ncol(coverage.normalised)) {
         if (nrow(found_CNVs) > 0 & iterations == 2) {
           # UNCOMMENT FOR PLOTTING!!!
           
+          # --WGD: plots show the average copy number of the output (the table keeps the model scale, converted at the end)
+          labelsOfStates = local_cn_states
+          if (opt$WGD) labelsOfStates = round(local_cn_states * (1 + max(c(0, local_purities))), 2)
           cnvsToWriteOut <- plotFoundCNVs(found_CNVs, toyCoverageGermline, toybedFileFiltered, output_of_plots, chrom, local_cn_states, 
-                                          toySizesOfPointsFromLocalSds,alleleFrequency, plottingOfPNGs)
+                                          toySizesOfPointsFromLocalSds,alleleFrequency, plottingOfPNGs, labelsOfStates)
           
           vec_of_purities <- local_purities[found_CNVs[,4]]
           vec_of_major_alleles <- local_actual_major_alleles[found_CNVs[,4]]

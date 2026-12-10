@@ -369,8 +369,14 @@ returnListOfCNVsThatDoNotPass = function(found_CNVs, bafDeviationsForComparison,
 }
 
 
-makeBarplot <- function(allPotentialPurities, found_CNVs_total, sample_name) {
+makeBarplot <- function(allPotentialPurities, found_CNVs_total, sample_name, wgdMainPurity = 0) {
   allPotentialPurities = allPotentialPurities[allPotentialPurities > 0]
+  # --WGD: the default state is 2/2 (4 copies) and clones are shown as cell fractions, as in the output
+  neutralCN = 2 * ifelse(opt$WGD, 2, 1)
+  if (opt$WGD) {
+    allPotentialPurities = round(wgdCellFraction(as.numeric(allPotentialPurities), wgdMainPurity), 3)
+    found_CNVs_total[,6] = round(wgdCellFraction(as.numeric(found_CNVs_total[,6]), wgdMainPurity), 3)
+  }
   datasetForBarplot = matrix(0, nrow=4, ncol=length(unique(allPotentialPurities)))
   colnames(datasetForBarplot) = sort(unique(allPotentialPurities))
   rownames(datasetForBarplot) = c("CNeutral", "DUP", "HIGHDUP", "DEL")
@@ -380,11 +386,11 @@ makeBarplot <- function(allPotentialPurities, found_CNVs_total, sample_name) {
   rownames(datasetForBarplotNumber) = c("CNeutral", "DUP", "HIGHDUP", "DEL")
   for (z in 1:nrow(found_CNVs_total)) {
     dupOrDel = 1
-    if (actualCopyNumbers[z] > 2 & actualCopyNumbers[z] < 5) {
+    if (actualCopyNumbers[z] > neutralCN & actualCopyNumbers[z] < neutralCN + 3) {
       dupOrDel = 2
-    } else if (actualCopyNumbers[z] > 4) {
+    } else if (actualCopyNumbers[z] > neutralCN + 2) {
       dupOrDel = 3
-    } else if (actualCopyNumbers[z] < 2) {
+    } else if (actualCopyNumbers[z] < neutralCN) {
       dupOrDel = 4
     }
     datasetForBarplot[dupOrDel, which(colnames(datasetForBarplot) == found_CNVs_total[z,6])] = datasetForBarplot[dupOrDel, which(colnames(datasetForBarplot) == found_CNVs_total[z,6])] + 
@@ -405,7 +411,7 @@ makeBarplot <- function(allPotentialPurities, found_CNVs_total, sample_name) {
         }
       }
       currentPurity = colnames(datasetForBarplot)[z]
-      found_CNVs_total_LOH = found_CNVs_total[which(actualCopyNumbers== 2 & found_CNVs_total[,6] == currentPurity),,drop=F]
+      found_CNVs_total_LOH = found_CNVs_total[which(actualCopyNumbers == neutralCN & found_CNVs_total[,6] == currentPurity),,drop=F]
       if (nrow(found_CNVs_total_LOH) > 1) {
         linesToDepict = cumsum(sort(as.numeric(found_CNVs_total_LOH[, 3]) 
                                     - as.numeric(found_CNVs_total_LOH[, 2]), decreasing = T) / 10**6)[1:(nrow(found_CNVs_total_LOH) - 1)]
@@ -413,7 +419,7 @@ makeBarplot <- function(allPotentialPurities, found_CNVs_total, sample_name) {
           segments(bp[1,z] - 0.4, height, bp[1,z] + 0.4, height, col="white", lwd=3)
       }
       
-      found_CNVs_total_dup = found_CNVs_total[which(actualCopyNumbers > 2 & as.numeric(found_CNVs_total[,4]) < 5 & found_CNVs_total[,6] == currentPurity),,drop=F]
+      found_CNVs_total_dup = found_CNVs_total[which(actualCopyNumbers > neutralCN & as.numeric(found_CNVs_total[,4]) < neutralCN + 3 & found_CNVs_total[,6] == currentPurity),,drop=F]
       if (nrow(found_CNVs_total_dup) > 1) {
         linesToDepict = cumsum(sort(as.numeric(found_CNVs_total_dup[, 3]) 
                                     - as.numeric(found_CNVs_total_dup[, 2]), decreasing = T) / 10**6)[1:(nrow(found_CNVs_total_dup) - 1)]
@@ -421,7 +427,7 @@ makeBarplot <- function(allPotentialPurities, found_CNVs_total, sample_name) {
           segments(bp[2,z] - 0.4, height, bp[2,z] + 0.4, height, col="white", lwd=3)
       }
       
-      found_CNVs_total_high_dup = found_CNVs_total[which(actualCopyNumbers > 4 & found_CNVs_total[,6] == currentPurity),,drop=F]
+      found_CNVs_total_high_dup = found_CNVs_total[which(actualCopyNumbers > neutralCN + 2 & found_CNVs_total[,6] == currentPurity),,drop=F]
       if (nrow(found_CNVs_total_high_dup) > 1) {
         linesToDepict = cumsum(sort(as.numeric(found_CNVs_total_high_dup[, 3]) 
                                     - as.numeric(found_CNVs_total_high_dup[, 2]), decreasing = T) / 10**6)[1:(nrow(found_CNVs_total_high_dup) - 1)]
@@ -429,7 +435,7 @@ makeBarplot <- function(allPotentialPurities, found_CNVs_total, sample_name) {
           segments(bp[3,z] - 0.4, height, bp[3,z] + 0.4, height, col="white", lwd=3)
       }
       
-      found_CNVs_total_del = found_CNVs_total[which(actualCopyNumbers < 2 & found_CNVs_total[,6] == currentPurity),,drop=F]
+      found_CNVs_total_del = found_CNVs_total[which(actualCopyNumbers < neutralCN & found_CNVs_total[,6] == currentPurity),,drop=F]
       if (nrow(found_CNVs_total_del) > 1) {
         linesToDepict = cumsum(sort(as.numeric(found_CNVs_total_del[, 3]) 
                                     - as.numeric(found_CNVs_total_del[, 2]), decreasing = T) / 10**6)[1:(nrow(found_CNVs_total_del) - 1)]
@@ -464,7 +470,12 @@ makeTransparent = function(..., alpha=0.5) {
 
 
 
-plotChromosomalLevelInstabs <- function(found_CNVs_total, left_borders, right_borders, ends_of_chroms, gender, sample_name) {
+plotChromosomalLevelInstabs <- function(found_CNVs_total, left_borders, right_borders, ends_of_chroms, gender, sample_name, wgdMainPurity = 0) {
+  # --WGD: each allele has 2 copies by default; clonal fractions are cell fractions, as in the output
+  alleleBaseline = ifelse(opt$WGD, 2, 1)
+  if (opt$WGD) {
+    found_CNVs_total[,6] = wgdCellFraction(as.numeric(found_CNVs_total[,6]), wgdMainPurity)
+  }
   found_CNVs_total[,6] = as.numeric(found_CNVs_total[,6]) / max(as.numeric(found_CNVs_total[,6]))
   majorClone = max(as.numeric(found_CNVs_total[,6]))
   linesOnBarplot = list()
@@ -497,8 +508,8 @@ plotChromosomalLevelInstabs <- function(found_CNVs_total, left_borders, right_bo
     
     plot(0,0, ylim=c(multiplicator - offsetOfSecondChr, multiplicator *24), xlim=c(0, max(unlist(ends_of_chroms))), col="white", xaxt="n", bty="n", axes=F, xlab="", ylab="", main=sample_name)
     
-    legend("right", legend=c( "Major clone Dup 3CN", "Major clone Dup >= 4","Major clone Del",
-                              "Minor clone Dup 3CN","Minor clone Dup >= 4","Minor clone Del"),
+    legend("right", legend=c( paste0("Major clone Dup ", 2 * alleleBaseline + 1, "CN"), paste0("Major clone Dup >= ", 2 * alleleBaseline + 2),"Major clone Del",
+                              paste0("Minor clone Dup ", 2 * alleleBaseline + 1, "CN"), paste0("Minor clone Dup >= ", 2 * alleleBaseline + 2),"Minor clone Del"),
            col=c(colForMajor[2:4],colForMinor[2:4]), cex=1.8, lwd=widthOfLine, box.lty=0, 
            title=paste("Clonal fraction:", paste(round(sort(unique(as.numeric(found_CNVs_total[,6]))), digits=2),collapse="; "))
     )
@@ -543,22 +554,22 @@ plotChromosomalLevelInstabs <- function(found_CNVs_total, left_borders, right_bo
           copy_number_particuar_cnv = copy_number_particuar_cnv_minor + copy_number_particuar_cnv_major
           
           colorType = c(0,0)
-          if (round(copy_number_particuar_cnv_minor) < 1) {
+          if (round(copy_number_particuar_cnv_minor) < alleleBaseline) {
             colorType[2] = 4
           }
-          if (round(copy_number_particuar_cnv_minor) == 2) {
+          if (round(copy_number_particuar_cnv_minor) == alleleBaseline + 1) {
             colorType[2] = 2
           }
-          if (round(copy_number_particuar_cnv_minor) > 2) {
+          if (round(copy_number_particuar_cnv_minor) > alleleBaseline + 1) {
             colorType[2] = 3
           }
-          if (round(copy_number_particuar_cnv_major) < 1) {
+          if (round(copy_number_particuar_cnv_major) < alleleBaseline) {
             colorType[1] = 4
           }
-          if (round(copy_number_particuar_cnv_major) == 2) {
+          if (round(copy_number_particuar_cnv_major) == alleleBaseline + 1) {
             colorType[1] = 2
           }
-          if (round(copy_number_particuar_cnv_major) > 2) {
+          if (round(copy_number_particuar_cnv_major) > alleleBaseline + 1) {
             colorType[1] = 3
           }
           cnv_state = (found_CNVs_total[m,9])
@@ -568,7 +579,7 @@ plotChromosomalLevelInstabs <- function(found_CNVs_total, left_borders, right_bo
             segments( start, multiplicator* i + offsetOfSecondChr,  end, multiplicator * i + offsetOfSecondChr, lwd=cnvLwd, lty = cnvLty, col=makeTransparent(colorForPlotting[colorType[2]], alpha=max(0.3, particularPurity)))
           }
           
-          text(y = multiplicator *i + offsetOfSecondChr / 2, x = start + (end - start) / 2, labels=paste0(copy_number_particuar_cnv), adj=c(0.5,0.5), col=ifelse(copy_number_particuar_cnv < 6, "black", "darkred"), cex=0.7)
+          text(y = multiplicator *i + offsetOfSecondChr / 2, x = start + (end - start) / 2, labels=paste0(copy_number_particuar_cnv), adj=c(0.5,0.5), col=ifelse(copy_number_particuar_cnv < 2 * alleleBaseline + 4, "black", "darkred"), cex=0.7)
         }
       }
       
@@ -781,16 +792,27 @@ returnAreasFreeOfCNVsForAdditionalAnalysis <- function(found_CNVs_total, sample_
 
 plotFoundCNVsNew <- function(sam_no, found_CNVs, toyLogFoldChange, toyBedFile, outputFolder, chrom, cn_states, local_copy_numbers_used_major, local_copy_numbers_used_minor, purities, 
                              local_copy_numbers_used_major_second, local_copy_numbers_used_minor_second, local_purities_second,
-                             toySizesOfPointsFromLocalSds, plottingOfPNGs, medianLikelihoods) {
+                             toySizesOfPointsFromLocalSds, plottingOfPNGs, medianLikelihoods, wgdMainPurity = 0) {
   vector_of_states <- cn_states
+  # --WGD: states are modelled relative to the 2/2 genome; names and axis of the plots show the
+  # average copy number over all cells (CN_change of the output), the baseline is 2/2
+  baselineCN = 2
+  labels_of_states = cn_states
+  if (opt$WGD) {
+    baselineCN = 4
+    labels_of_states = round(cn_states * (1 + wgdMainPurity), 2)
+  }
   cnvsToOutput <- matrix(0, nrow=0, ncol=14)
   if (nrow(found_CNVs) > 0) {
     for (s in 1:nrow(found_CNVs)) {
       if(opt$debug) {
         print("Started with")
       }
-      CNV_name <- paste(chrom, toyBedFile[found_CNVs[s,2],2], toyBedFile[found_CNVs[s,3],3], "CN:", vector_of_states[found_CNVs[s,4]], "-2ln(loglik):", found_CNVs[s,1])
-      CNV_name_to_write <- paste(colnames(toyLogFoldChange)[sam_no],  chrom, toyBedFile[found_CNVs[s,2],2], toyBedFile[found_CNVs[s,3],3], "CN",vector_of_states[found_CNVs[s,4]], sep="_")
+      CNV_name <- paste(chrom, toyBedFile[found_CNVs[s,2],2], toyBedFile[found_CNVs[s,3],3], "CN:", labels_of_states[found_CNVs[s,4]], "-2ln(loglik):", found_CNVs[s,1])
+      if (opt$WGD) {
+        CNV_name <- paste(CNV_name, "| tumor CN:", paste0(local_copy_numbers_used_major[found_CNVs[s,4]], "/", local_copy_numbers_used_minor[found_CNVs[s,4]]), "(--WGD, baseline 2/2)")
+      }
+      CNV_name_to_write <- paste(colnames(toyLogFoldChange)[sam_no],  chrom, toyBedFile[found_CNVs[s,2],2], toyBedFile[found_CNVs[s,3],3], "CN",labels_of_states[found_CNVs[s,4]], sep="_")
       
       vectorOfGeneNames = c()
       genesThatHasToBeSeparated = unique(toyBedFile[found_CNVs[s,2]:found_CNVs[s,3],5])
@@ -843,12 +865,13 @@ plotFoundCNVsNew <- function(sam_no, found_CNVs, toyLogFoldChange, toyBedFile, o
         plot(toyLogFoldChange, main=CNV_name, ylab="Copy Number", xlab=(paste("CNV within Chromosome Arm" )),
              ylim=c(-5, 5), cex=toySizesOfPointsFromLocalSds, yaxt='n')
         
-        axis(side = 2, at = c(log2(cn_states/2)), labels = cn_states)
+        axis(side = 2, at = c(log2(cn_states/2)), labels = labels_of_states)
         abline(v=c(found_CNVs[s,2], found_CNVs[s,3]), col="red")
         
         
         
-        abline(h=log2(c(1, 0.5, 3:10/2)),lty=2,col=c("darkgreen", rep("blue", 10)),lwd=3)
+        # levels of clonal states (purity 1): the baseline in green, the other copy numbers in blue
+        abline(h=log2(c(baselineCN, setdiff(1:10, baselineCN)) / baselineCN),lty=2,col=c("darkgreen", rep("blue", 10)),lwd=3)
         points(found_CNVs[s,2]:found_CNVs[s,3], toyLogFoldChange[found_CNVs[s,2]:found_CNVs[s,3]],col="black", pch=21,bg=colours[found_CNVs[s,4]], cex=toySizesOfPointsFromLocalSds[found_CNVs[s,2]:found_CNVs[s,3]])
         
         ### EACH POINTS WITH DISTANCE > 10 MB WILL BE SEPARATED BY VERTICAL LINE
@@ -1035,6 +1058,20 @@ plotLikelihoodLandscape <- function(datasetOfPuritiesCopies, addressOfPlot, foun
                                     local_purities, local_majorBAF, local_minorBAF, left_borders, right_borders, ends_of_chroms,
                                     local_majorBAF_second, local_minorBAF_second, local_purities_second) {
   colorsForCN = c(rgb(1,0,0,0.9), rgb(0.6470588, 0.1647059, 0.1647059, 0.9), rgb(0,0,1,0.9))
+  # --WGD: the default state is 2/2. The coverage panel shows the average copy number over all cells
+  # (CN_change of the output: the 2/2 baseline is at 2 * (1 + purity of the main clone)); the copy-number
+  # panels and colours count from 2 copies per allele.
+  alleleBaseline = 1
+  baselineCoverageCN = 2
+  if (opt$WGD) {
+    alleleBaseline = 2
+    wgdMainPurity = max(c(0, local_purities))
+    baselineCoverageCN = 2 * (1 + wgdMainPurity)
+    if (nrow(found_CNVs_total) > 0) {
+      found_CNVs_total[,7] = as.numeric(found_CNVs_total[,7]) * (1 + wgdMainPurity)
+    }
+  }
+  neutralCN = 2 * alleleBaseline
   
   if (!opt$noPlot) {
     png(filename=addressOfPlot, type = "cairo", width=2500, height=1000)
@@ -1113,10 +1150,10 @@ plotLikelihoodLandscape <- function(datasetOfPuritiesCopies, addressOfPlot, foun
         chrom = as.character(entry[1])
         exactCN = as.numeric(entry[4]) + as.numeric(entry[5])
         colToUse = colorsForCN[3]
-        if (exactCN == 2) {
+        if (exactCN == neutralCN) {
           colToUse = colorsForCN[2]
         }
-        if (exactCN < 2) {
+        if (exactCN < neutralCN) {
           colToUse = colorsForCN[1]
         }
         startOfChr = verticalBorders[which(orderOfNames == chrom)]
@@ -1133,11 +1170,11 @@ plotLikelihoodLandscape <- function(datasetOfPuritiesCopies, addressOfPlot, foun
       }
     
     
-    toDepict = 2 * (2 ** matrixOfLogFoldSample)
+    toDepict = baselineCoverageCN * (2 ** matrixOfLogFoldSample)
     if (nrow(found_CNVs_total) > 0) {
-      upperBorder = max(8, max(as.numeric(found_CNVs_total[,7])) + 1)
+      upperBorder = max(4 * baselineCoverageCN, max(as.numeric(found_CNVs_total[,7])) + 1)
     } else {
-      upperBorder = 8
+      upperBorder = 4 * baselineCoverageCN
     }
     toDepict[which(toDepict > upperBorder)] = upperBorder
     plot(0,0, ylim=c(0,max(toDepict)), xlim=c(0, max(verticalBorders)), col="white", xaxt="n", bty="n", axes=F, xlab="", ylab="")
@@ -1157,7 +1194,10 @@ plotLikelihoodLandscape <- function(datasetOfPuritiesCopies, addressOfPlot, foun
       segments(horizontalCoord1,toDepict[l],horizontalCoord2,toDepict[l],col=rgb(0,0,0,0.15), lwd=6)
     }
     abline(h=1:round(max(toDepict)), col="purple", lty=3)
-    abline(h=2, col="purple")
+    abline(h=baselineCoverageCN, col="purple")
+    if (opt$WGD) {
+      mtext(paste0("--WGD: average copy number over all cells, 2/2 baseline at ", round(baselineCoverageCN, 2), " (purity ", round(wgdMainPurity, 2), ")"), side=3, adj=0, cex=0.9)
+    }
     
     if (nrow(found_CNVs_total) > 0)
       for (l in 1:nrow(found_CNVs_total)) {
@@ -1165,10 +1205,10 @@ plotLikelihoodLandscape <- function(datasetOfPuritiesCopies, addressOfPlot, foun
         chrom = as.character(entry[1])
         exactCN = as.numeric(entry[4]) + as.numeric(entry[5])
         colToUse = colorsForCN[3]
-        if (exactCN == 2) {
+        if (exactCN == neutralCN) {
           colToUse = colorsForCN[2]
         }
-        if (exactCN < 2) {
+        if (exactCN < neutralCN) {
           colToUse = colorsForCN[1]
         }
         startOfChr = verticalBorders[which(orderOfNames == chrom)]
@@ -1182,7 +1222,7 @@ plotLikelihoodLandscape <- function(datasetOfPuritiesCopies, addressOfPlot, foun
     if (nrow(found_CNVs_total) > 0) {
       actual_copy_numbers = as.numeric(found_CNVs_total[,4]) + as.numeric(found_CNVs_total[,5])
     } else {
-      actual_copy_numbers = 2
+      actual_copy_numbers = neutralCN
     }
     plot(0,0, ylim=c(0,max(actual_copy_numbers) + 1), xlim=c(0, max(verticalBorders)), col="white", xaxt="n", bty="n", axes=F, xlab="", ylab="")
     abline(v=verticalBorders, col="black")
@@ -1203,11 +1243,11 @@ plotLikelihoodLandscape <- function(datasetOfPuritiesCopies, addressOfPlot, foun
         purity = as.numeric(entry[6])
         whichPurityItIs = which(all_purities == purity)
         colorCode = c(delColorScale[whichPurityItIs],delColorScale[whichPurityItIs])
-        if (exactCNMajor > 1) colorCode[1] = dupColorScale[whichPurityItIs]
-        if (exactCNMajor < 1) colorCode[1] = delColorScale[whichPurityItIs]
-        if (exactCNMinor > 1) colorCode[2] = dupColorScale[whichPurityItIs]
-        if (exactCNMinor < 1) colorCode[2] = delColorScale[whichPurityItIs]
-        if (exactCNMinor == 1) colorCode[2] = normalColorScale[whichPurityItIs]
+        if (exactCNMajor > alleleBaseline) colorCode[1] = dupColorScale[whichPurityItIs]
+        if (exactCNMajor < alleleBaseline) colorCode[1] = delColorScale[whichPurityItIs]
+        if (exactCNMinor > alleleBaseline) colorCode[2] = dupColorScale[whichPurityItIs]
+        if (exactCNMinor < alleleBaseline) colorCode[2] = delColorScale[whichPurityItIs]
+        if (exactCNMinor == alleleBaseline) colorCode[2] = normalColorScale[whichPurityItIs]
         
         startOfChr = verticalBorders[which(orderOfNames == chrom)]
         horizontalCoord1 = startOfChr + as.numeric(entry[2])
@@ -1221,7 +1261,7 @@ plotLikelihoodLandscape <- function(datasetOfPuritiesCopies, addressOfPlot, foun
         
       }
     abline(h=1:max(actual_copy_numbers), col="purple", lty=3)
-    abline(h=2, col="purple")
+    abline(h=neutralCN, col="purple")
     
     
     
