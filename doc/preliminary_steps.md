@@ -6,7 +6,7 @@ We use [`ngs-bits`](https://github.com/imgag/ngs-bits) library for our prelimina
 
 We do not provide *out of the box* solution for files generation since the information about paths to bams and samples pairing and enrichment system is usually stored in different table formats and, e.g., assuming that all the `.bam` files that you want to use for the single analysis (which means samples sequenced with the same enrichment kit, approximately same coverage and better in the same laboratory) will be located in the same folder is not realistic. The same with tumor-normal pairing information - some people use prefixes or suffixes, some not. Instead, we provide the commands that should be used for each sample separately. You may integrate these commands and your table database into your custom scripts. 
 
-For **somatic** framework (tumor-normal pairs) we would recommend to try `ClinCNV` with coverages only first and then attach `baf` files functionality since this step is more complicated to generate the input files. Check the results first, and then, if you see it promising, proceed with `baf` files.
+For **somatic** framework (tumor-normal pairs and tumor-only) we would recommend to try `ClinCNV` with coverages only first and then add `baf` files. Check the results first, and then, if you see it promising, make the `baf` files with `helper_scripts/baf_extractor.py` as described [below](#b-allele-frequency-for-somatic-framework) and in [baf_extraction.md](baf_extraction.md).
 
 
 # Files you should have before CNV analysis
@@ -25,9 +25,9 @@ Depending on your goal, you may want to extract:
 
 * off-target read coverage (has to be supported by off-target `.bed` file, generation of such file from on-target `.bed` file will be explained below, also has to be annotated with GC) may be used in all the frameworks, but is mainly beneficial for **somatic**, should not be calculated for WGS sequencing
 
-* B-allele frequency files (for **somatic** framework)
+* B-allele frequency files (for **somatic** framework), made with `helper_scripts/baf_extractor.py` from VCF or BAM files, see [below](#b-allele-frequency-for-somatic-framework)
 
-* text files with comma separated sample IDs where each line contains IDs of mother, father, kid _(order is important)_ for **trio** framework
+* text files with comma separated sample IDs where each line contains IDs of child, mother, father _(order is important)_ for **trio** framework
 
 * text files with comma separated sample IDs where each line contains IDs of tumor and normal samples _(order is important)_ for **somatic** framework
 
@@ -111,52 +111,39 @@ Then you need to **merge** your ".cov" files into one table. To do this, you can
 
 ## B-allele frequency for Somatic framework
 
-B-allele frequency extraction works in 2 steps - first, you extract high quality positions from your `.vcf` file from the normal sample, then you calculate coverage of this position in your tumor sample using BAF file obtained at previous step. No variant calling for tumor samples is required.
-
-You should perform standard germline variant calling on you normal sample and get `.vcf` as output. `.vcf` files may differ - so you may need to slightly change the script.
-
-The format of `baf` files should be:
+B-allele frequencies (BAFs) are measured at SNVs that are heterozygous in the normal sample (tumor-normal), or at a panel of common germline SNPs (tumor-only). The format of a `baf` file is (no header, file extension `.tsv`, file named after the sample):
 
 ```
 chrI[char, "chr" is a prefix] \t startCoord[int] \t endCoord[int] \t uniqueID[char, can be used as chrom + coord merged] \t frequencyOfAltAllele[real from 0 to 1] \t coverageDepthOfThisPosition[int] \n
 ```
 
-and the file extension should be (confusingly) `.tsv`.
-
-We use `GSvar` format for keeping records of variants, however, most of the researchers use `vcf`. The extraction of variants from `vcf` is a bit longer.
-
-The script that prepares BAF from `vcf` or gzipped `vcf` is located in `helper_scripts` folder and is called `baf_extractor.py`. Your `vcf` should containd `DP` field, `GT` and `AO` or `AF`. If the number of reads (or percentage) is coded differently, you should modify `baf_extractor.py` manually (just change the names of fields). To run it and to get BAF file for normal sample you should use the command:
+`helper_scripts/baf_extractor.py` writes these files from the VCF of any common variant caller (it finds the allele counts in `AD`, `RO`/`AO`, Strelka2 tier counts, `DP4`, `AF` x `DP` and other fields), counts the tumor straight from its BAM if you like, and writes an IGV track for every BAF file:
 
 ```
-VCF=PATH_TO_YOUR_VCF
-outputOnTargetNormTmp=TEMPORARY_FILE.tsv
-outputOnTargetNorm=FINAL_TSV_FILE_WITH_NORMAL_BAFS.tsv
-bafExtractor=PATH_TO_BAF_EXTRACTOR_PY
-
-python $bafExtractor  $VCF $outputOnTargetNormTmp "40"
-grep "^[^#]" $outputOnTargetNormTmp | awk -F'\t' '(length($4) == 1) && (length($5) == 1) {print $1 "\t" $2 "\t" $3 "\t" $1 "_" $2 "\t" $(NF-1) "\t" $NF}' > $outputOnTargetNorm
+# tumor-normal
+python3 baf_extractor.py pair --normal-vcf Normal1.vcf.gz --tumor-bam Tumor1.bam \
+    --normal-out bafs/Normal1.tsv --tumor-out bafs/Tumor1.tsv
+# tumor-only, with a panel of common SNPs built once from gnomAD (next paragraph)
+python3 baf_extractor.py tumor-only --panel panels/common_snps_af0.01_GRCh38.tsv.gz --bed targets.bed \
+    --tumor-bam Tumor1.bam --out bafs/Tumor1.tsv
 ```
 
-"40" in line with `$bafExtractor` denotes the minimum quality of the variant. Higher is better, but you'll get less variants.
-
-Having this file, we can calculate `baf` file for tumor:
+For tumor-only, the panel of common germline SNPs is built once per genome build. `helper_scripts/build_snp_panels.sh` streams GATK's af-only-gnomad sites VCFs (gnomAD allele frequencies for hg19 and GRCh38) and keeps biallelic SNVs with population AF >= 0.01:
 
 ```
-outputOnTargetTumorTmp=TEMPORARY_TUMOR_FILE_WITH_DIFFERENT_FILE_NAME.tsv
-outputOnTargetTumor=OUTPUT_TUMOR_FILE.tsv
-BAM=PATH_TO_BAM
+helper_scripts/build_snp_panels.sh panels    # writes panels/common_snps_af0.01_hg19.tsv.gz and ..._GRCh38.tsv.gz
+```
 
-VariantAnnotateFrequency -in $outputOnTargetNormTmp -bam $BAM -out $outputOnTargetTumorTmp -depth
-grep "^[^#]" $outputOnTargetTumorTmp | awk -F'\t' '(length($4) == 1) && (length($5) == 1) {print $1 "\t" $2 "\t" $3 "\t" $1 "_" $2 "\t" $(NF-1) "\t" $NF}' > $outputOnTargetTumor
-rm $outputOnTargetTumorTmp
-rm $outputOnTargetNormTmp
+All modes, the supported callers, how to use somatic VCFs and how to build the hg19 and GRCh38 panels are described in [baf_extraction.md](baf_extraction.md).
+
+With [ngs-bits](https://github.com/imgag/ngs-bits) you can also annotate the normal's VCF with the read counts of each BAM (do this for both tumor and normal):
+
+```
+VariantAnnotateFrequency -in $normalSample.vcf -bam $sample.bam -out $sample.annotated.tsv -depth
+grep "^[^#]" $sample.annotated.tsv | awk -F'\t' '(length($4) == 1) && (length($5) == 1) {print $1 "\t" $2 "\t" $3 "\t" $1 "_" $2 "\t" $(NF-1) "\t" $NF}' > $sample.tsv
 ```
 
 We put all the `baf` files into a separate folder (mixing tumor and normal together). This folder should be kept in a private storage and may be removed after the analysis finished.
-
-
-
-
 
 
 

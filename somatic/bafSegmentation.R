@@ -70,31 +70,18 @@ returnBAlleleFreqs <- function(healthySampleName, tumorSampleName, folderBAF, be
       return(list(NULL, NULL))
     }
     
-    indicesOfSNVsToRemove <- c()
-    currentChrom = "chrN"
-    matrOfBedRegionsInChrom = c()
-    for (i in 1:nrow(healthySample)) {
-      if (healthySample[i,1] != currentChrom) {
-        currentChrom = healthySample[i,1]
-        matrOfBedRegionsInChrom = bedFileForFiltering[which(bedFileForFiltering[,1] == currentChrom),]
-      }
-      ifItIsInsideBed <- which(as.numeric(matrOfBedRegionsInChrom[,2]) - 50 <= as.numeric(healthySample[i,2]) & as.numeric(matrOfBedRegionsInChrom[,3]) + 50 >= as.numeric(healthySample[i,3]))
-      if (length(ifItIsInsideBed) == 0) {
-        indicesOfSNVsToRemove <- c(indicesOfSNVsToRemove, i)
-      }
-    }
+    # SNVs not inside any bed region (+-50bp) are removed
+    indicesOfSNVsToRemove <- which(findClosestBedRegions(healthySample, bedFileForFiltering, 50) == 0)
     if (length(indicesOfSNVsToRemove) > 0)
       healthySample = healthySample[-indicesOfSNVsToRemove,]
     
-    i = 1
-    indicesToRemove <- c()
+    # neighbouring SNVs closer than 30bp are both removed (pairs i, i + 1 for i up to nrow - 2, as before)
     lengthOfClusteredVariants <- 30
-    while (i != nrow(healthySample) - 1) {
-      if (abs(healthySample[i,2] - healthySample[i + 1,2]) < lengthOfClusteredVariants) {
-        indicesToRemove <- c(indicesToRemove, i)
-        indicesToRemove <- c(indicesToRemove, i + 1)
-      }
-      i = i + 1
+    indicesToRemove <- c()
+    if (nrow(healthySample) >= 3) {
+      firstOfPair = 1:(nrow(healthySample) - 2)
+      clustered = which(abs(healthySample[firstOfPair,2] - healthySample[firstOfPair + 1,2]) < lengthOfClusteredVariants)
+      indicesToRemove = c(clustered, clustered + 1)
     }
     if (length(indicesToRemove) > 0)
       healthySample = healthySample[-unique(indicesToRemove),]
@@ -117,7 +104,7 @@ returnBAlleleFreqs <- function(healthySampleName, tumorSampleName, folderBAF, be
     potentiallyHeterozygous = as.numeric(healthySample[which(!(healthySample[,1] %in% c("chrX","chrY","X","Y")) & as.numeric(healthySample[,6]) > 20),5])
     potentiallyHeterozygous <- potentiallyHeterozygous[which(potentiallyHeterozygous > 0.4 & potentiallyHeterozygous < 0.6)]
     print(summary(potentiallyHeterozygous))
-    if (!is.na(potentiallyHeterozygous)) {
+    if (length(potentiallyHeterozygous) > 0) {
       heterozygousAlleleShift <- median(potentiallyHeterozygous)
     } else { heterozygousAlleleShift = 0.48 }
     print(paste("Heterozygous allele shift for particular sample", heterozygousAlleleShift))
@@ -133,7 +120,8 @@ returnBAlleleFreqs <- function(healthySampleName, tumorSampleName, folderBAF, be
         overdispersionFactors[l] = overdispersionCorrectionNormal[closestDepth,1]
       }
       #clusterExport(cl, c('heterozygousAlleleShift', 'overdispersionFactors'))
-      heterozygousPositions <- apply( healthySample[,5:6], 1, function(vec) {determineHeterozygousPositionsOverdispersed(as.numeric(vec[1]), as.numeric(vec[2]), heterozygousAlleleShift, overdispersionFactors)})
+      # each SNV is tested with its own (depth-dependent) overdispersion factor
+      heterozygousPositions <- sapply(1:nrow(healthySample), function(l) {determineHeterozygousPositionsOverdispersed(as.numeric(healthySample[l,5]), as.numeric(healthySample[l,6]), heterozygousAlleleShift, overdispersionFactors[l])})
     }
     healthySample = healthySample[heterozygousPositions, ]
     tumorSample = tumorSample[heterozygousPositions, ]
@@ -230,17 +218,16 @@ determineAllowedChroms <- function(healthySample, tumorSample, healthySampleName
     }
   }
   
-  #print(evaluated)
-  #print(binomialConfidences)
-  #print(indicesOfAllowedChroms)
   pvalueShift = min(0.05, max(mean(evaluated[evaluated <= 0.05]) + 0.01, 0.011))
   indicesOfAllowedChroms = which(evaluated <= pvalueShift)
   if (is.nan(pvalueShift)) {
     pvalueShift = 0.05
   }
   colVec <- rep("red", length(evaluated))
+  # the next best arms fill up to the 6 best; all arms are used only if fewer than 3 arms qualify
+  # (before, all arms were used whenever 6 or more arms passed, since then no arm lies in between)
   indicesOfAllowedButNotBestChroms = which(evaluated > pvalueShift & evaluated < sort(evaluated)[6])
-  if (length(indicesOfAllowedButNotBestChroms) < 3) {
+  if (length(union(indicesOfAllowedChroms, indicesOfAllowedButNotBestChroms)) < 3) {
     indicesOfAllowedButNotBestChroms = 1:length(evaluated)
   }
   colVec[indicesOfAllowedChroms] = "darkgreen"
@@ -376,11 +363,10 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
   positiveValues <- values[moreThan0]
   positiveValues[which(positiveValues < -minAbs)] = abs(positiveValues[which(positiveValues < -minAbs)] )
   mod <- densityMclust(positiveValues, modelNames=c("E"))
-  #plot(mod, what="density", data=positiveValues, breaks=50,xlim=c(-minAbs,0.5))
   mergedData <- (mergeClustersCloseToEachOther(mod$parameters$mean, mod$parameters$pro))
   if (ncol(mergedData) > 1) {
     mergedData <- mergedData[,order(mergedData[1,])]
-    if (sum(mergedData[2,2:col(mergedData)]) > 0.1) {
+    if (sum(mergedData[2,2:ncol(mergedData)]) > 0.1) {
       print("For deletions:")
       print(mergedData)
       print("PURITY:")
@@ -390,11 +376,10 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
       else 
         print(estimatePurity("del", mergedData[1,1]))
     }
-    if (sum(mergedData[2,2:col(mergedData)]) > 0.2 & purDel > 0.5) {
+    if (sum(mergedData[2,2:ncol(mergedData)]) > 0.2 & purDel > 0.5) {
       purDup = purDel
     }
   }
-  #readline(prompt="Press [enter] to continue")
   
   lessThan0 = which(logFoldChanges < 0)
   mod <- densityMclust(values[lessThan0], modelNames=c("E"))
@@ -408,11 +393,10 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
   positiveValues <- values[lessThan0]
   positiveValues[which(positiveValues < -minAbs)] = abs(positiveValues[which(positiveValues < -minAbs)] )
   mod <- densityMclust(positiveValues, modelNames=c("E"))
-  #plot(mod, what="density", data=positiveValues, breaks=50,xlim=c(-minAbs,0.5))
   mergedData <- (mergeClustersCloseToEachOther(mod$parameters$mean, mod$parameters$pro))
   if (ncol(mergedData) > 1) {
     mergedData <- mergedData[,order(mergedData[1,])]
-    if (sum(mergedData[2,2:col(mergedData)]) > 0.1) {
+    if (sum(mergedData[2,2:ncol(mergedData)]) > 0.1) {
       print("For duplications:")
       print(mergedData)
       print("PURITY:")
@@ -425,7 +409,6 @@ predictWholeGenomeEvent <- function(healthySampleBAF, tumorSampleBAF, matrixOfCo
   }
   
   
-  #readline(prompt="Press [enter] to continue")
   
   print(paste("Max purity:", max(purDel, purDup)))
   

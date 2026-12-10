@@ -18,6 +18,16 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
   tmpNormal = listOfTmpNormalAndTmpTumor[[1]] 
   tmpTumor = listOfTmpNormalAndTmpTumor[[2]] 
   rm(listOfTmpNormalAndTmpTumor)
+  if (opt$denoise > 0) {
+    # CNA-safe denoising of normals and tumors together (autosomes), see denoise_somatic_matrix
+    print("You requested denoising of your data (tumor-normal).")
+    autosomesForDenoise = which(!bedFileForCluster[,1] %in% c("chrX", "chrY"))
+    denoised = denoise_somatic_matrix(bedFileForCluster[autosomesForDenoise,], cbind(tmpNormal, tmpTumor)[autosomesForDenoise,])
+    tmpNormal[autosomesForDenoise,] = denoised$coverage[,1:ncol(tmpNormal)]
+    tmpTumor[autosomesForDenoise,] = denoised$coverage[,(ncol(tmpNormal) + 1):ncol(denoised$coverage)]
+    somaticDenoiseLine <<- paste0("##denoising (autosomes, on-target): ", denoised$components, " noise component(s) removed")
+    rm(denoised)
+  }
   
   listOfValue <- formilngLogFoldChange(pairs, tmpNormal, tmpTumor, bedFileForCluster, genderOfSamples)
   matrixOfLogFold <- listOfValue[[1]]
@@ -108,7 +118,8 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
   cn_states <- c()
   maxCopyNumberAllowed = opt$maximumSomaticCN
   copy_numbers = 0:maxCopyNumberAllowed
-  purity <- seq(from=opt$minimumPurity, to=100.1, by=opt$purityStep) / 100
+  # clones smaller than --minimumClone are not part of the model at all
+  purity <- seq(from=opt$minimumClone, to=100.1, by=opt$purityStep) / 100
   purities <- c()
   puritiesSecond <- c()
   copy_numbers_used_major = c()
@@ -117,6 +128,13 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
   BAF_number_of_reads_major = c()
   copy_numbers_used_major_second = c()
   copy_numbers_used_minor_second = c()
+  # --WGD: the default state of the tumor is 2/2 instead of 1/1. A state major/minor at purity pur keeps its
+  # allele counts (normal cells 1/1), but its coverage is relative to the 2/2 genome at the same purity:
+  # (2 (1 - pur) + pur (major + minor)) / (1 + pur) instead of / 1. For a subclone at cell fraction f in a
+  # tumor of purity P this is exact with pur = f' where f' / (1 + f') = f / (1 + P) (coverage and BAF),
+  # so the clone search works unchanged and output clonalities are converted back (wgdCellFraction).
+  wgdBaseline = ifelse(opt$WGD, 2, 1)
+  wgdNormalisation = function(pur) {if (opt$WGD) 1 + pur else 1}
   ### DESCRIPTION OF STATES
   # CNV - copy number change, 1 allele changed
   # CNVboth - duplication when both alleles changed
@@ -128,12 +146,12 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
     for (cn in copy_numbers) {
       #if (cn > 10 & pur < 0.2) next
       for (cn1 in copy_numbers) {
-        if (cn1 <= 4 & cn1 <= cn & !(cn1 == 1 & cn == 1) & 
+        if (cn1 <= 4 & cn1 <= cn & !(cn1 == wgdBaseline & cn == wgdBaseline) & 
             (cn1 + cn) <= max(copy_numbers) & ((1-pur) + pur * cn) > 0 ) {
           #if (cn1 == cn & pur < opt$clonalityForChecking) next
           #if (cn1 == 0 & cn > 8) next
           #if (cn1 == cn & cn1 + cn > 8) next
-          cn_state = (1 - pur) * 2 + pur * cn + pur * cn1
+          cn_state = ((1 - pur) * 2 + pur * cn + pur * cn1) / wgdNormalisation(pur)
           cn_states <- c(cn_states, cn_state)
           purities <- c(purities, pur)
           puritiesSecond <- c(puritiesSecond, 0)
@@ -162,7 +180,9 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
   
   final_order <- order(cn_states)
   datasetOfPuritiesCopies = datasetOfPuritiesCopies[final_order,]
-  datasetOfPuritiesCopies = rbind(c(2,1,1,1,1,0,1,1,0), c(1,1,0,1,0,0,1,1,0), datasetOfPuritiesCopies)
+  # first two rows: default state of autosomes and of male chrX/chrY (with --WGD 2/2 and 2/0)
+  defaultStatesRows = rbind(c(2,wgdBaseline,wgdBaseline,1,1,0,1,1,0), c(1,wgdBaseline,0,1,0,0,1,1,0))
+  datasetOfPuritiesCopies = rbind(defaultStatesRows, datasetOfPuritiesCopies)
   #datasetOfPuritiesCopiesSimplified = duplicated(cbind(datasetOfPuritiesCopies[,1], datasetOfPuritiesCopies[,4] / (datasetOfPuritiesCopies[,4] + datasetOfPuritiesCopies[,5])))
   
   
@@ -172,22 +192,22 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
     complexTumor = F
   }
   if (complexTumor) {
-    purityDoubleCopyNumberEvent = seq(from=max(2 * opt$minimumPurity, 20), to=100.1, by=opt$purityStep) / 100
-    puritySecondCopyNumberEvent = seq(from=opt$minimumPurity, to=100.1, by=opt$purityStep) / 100
-    copy_numbers_double_event = 0:2
+    purityDoubleCopyNumberEvent = seq(from=max(2 * opt$minimumClone, 20), to=100.1, by=opt$purityStep) / 100
+    puritySecondCopyNumberEvent = seq(from=opt$minimumClone, to=100.1, by=opt$purityStep) / 100
+    copy_numbers_double_event = 0:(2 * wgdBaseline)
     copy_number_second_events = c(0,2)
     for (pur in purityDoubleCopyNumberEvent) {
       for (cn in copy_numbers_double_event) {
         for (cn1 in copy_numbers_double_event) {
-          if (cn1 <= 1 & cn1 <= cn & !(cn1 == 1 & cn == 1) & 
+          if (cn1 <= wgdBaseline & cn1 <= cn & !(cn1 == wgdBaseline & cn == wgdBaseline) & 
               (cn1 + cn) <= max(copy_numbers) & ((1-pur) + pur * cn) > 0 ) {
             for (cn2 in copy_number_second_events) {
               for (pur1 in puritySecondCopyNumberEvent) {
                 if (pur1 <= 0.5 * pur + opt$purityStep / 100) {
                   if (cn > 0) {
-                    if (cn - 1 + cn2 == 1 & cn1 == 1) next
-                    cn_state = (1 - pur) * 2 + (pur - pur1) * cn + (pur) * cn1 + pur1 * (cn - 1 + cn2)
-                    if ((cn_state - 2) * (cn + cn1 - 2) < 0 ) next
+                    if (cn - 1 + cn2 == wgdBaseline & cn1 == wgdBaseline) next
+                    cn_state = ((1 - pur) * 2 + (pur - pur1) * cn + (pur) * cn1 + pur1 * (cn - 1 + cn2)) / wgdNormalisation(pur)
+                    if ((cn_state - 2) * (cn + cn1 - 2 * wgdBaseline) < 0 ) next
                     cn_states <- c(cn_states, cn_state)
                     purities <- c(purities, pur)
                     puritiesSecond <- c(puritiesSecond, pur1)
@@ -200,9 +220,9 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
                   }
                   
                   if (cn1 > 0) {
-                    if (cn1 - 1 + cn2 == 1 & cn == 1) next
-                    cn_state = (1 - pur) * 2 + pur * cn + (pur - pur1) * cn1 + pur1 * (cn1 - 1 + cn2)
-                    if ((cn_state - 2) * (cn + cn1 - 2) < 0 ) next
+                    if (cn1 - 1 + cn2 == wgdBaseline & cn == wgdBaseline) next
+                    cn_state = ((1 - pur) * 2 + pur * cn + (pur - pur1) * cn1 + pur1 * (cn1 - 1 + cn2)) / wgdNormalisation(pur)
+                    if ((cn_state - 2) * (cn + cn1 - 2 * wgdBaseline) < 0 ) next
                     cn_states <- c(cn_states, cn_state)
                     purities <- c(purities, pur)
                     puritiesSecond <- c(puritiesSecond, pur1)
@@ -229,7 +249,7 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
   
   final_order <- order(cn_states)
   datasetOfPuritiesCopiesForFinalIteration = datasetOfPuritiesCopiesForFinalIteration[final_order,]
-  datasetOfPuritiesCopiesForFinalIteration = rbind(c(2,1,1,1,1,0,1,1,0), c(1,1,0,1,0,0,1,1,0), datasetOfPuritiesCopiesForFinalIteration)
+  datasetOfPuritiesCopiesForFinalIteration = rbind(defaultStatesRows, datasetOfPuritiesCopiesForFinalIteration)
   
   
 
@@ -254,8 +274,8 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
   }
   
   allPotentialPurities <- unique(purities)
-  penaltyForHigherCN = opt$pnealtyHigherCopy
-  penaltyForHigherCNoneTile = opt$pnealtyHigherCopyOneSegment
+  penaltyForHigherCN = opt$penaltyHigherCopy
+  penaltyForHigherCNoneTile = opt$penaltyHigherCopyOneSegment
   clonalityForChecking = opt$clonalityForChecking
   print(paste("Work on actual calling started.", Sys.time()))
   
