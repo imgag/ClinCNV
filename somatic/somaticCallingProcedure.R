@@ -955,7 +955,7 @@ somaticCalling <- function(matrixOfLogFold) {
                                          bedFileForCluster, opt$WGD, paste0(tumorNameForSNVs, "_somatic.tsv")),
                          error=function(e) paste("##WGD evidence: NA (error:", conditionMessage(e), ")"))
       print(wgdLine)
-      writeLines(c(paste0("##ANALYSISTYPE=CLINCNV_TUMOR_NORMAL_PAIR"), paste0( "##", clincnvVersion), paste0("##Analysis finished on: ", Sys.time()),  paste0("##estimated fdr: ", estimatedFDR), paste0("##gender of sample: ", genderOfSamples[germline_sample_no]), paste0("##ploidy: ", ploidyEst), paste0("##clonality by BAF (if != 1): ", paste(round(reportedClonalities, digits=3), collapse=";"), collapse = " "), wgdLine), fileConn)     
+      writeLines(c(paste0("##ANALYSISTYPE=CLINCNV_TUMOR_NORMAL_PAIR"), paste0( "##", clincnvVersion), paste0("##Analysis finished on: ", Sys.time()),  paste0("##estimated fdr: ", estimatedFDR), paste0("##gender of sample: ", genderOfSamples[germline_sample_no]), paste0("##ploidy: ", ploidyEst), paste0("##clonality by BAF (if != 1): ", paste(round(reportedClonalities, digits=3), collapse=";"), collapse = " "), wgdLine, somaticDenoiseLine), fileConn)     
       close(fileConn)
       
       if(opt$debug) {

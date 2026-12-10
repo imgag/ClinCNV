@@ -681,7 +681,7 @@ for (sam_no in 1:ncol(coverage.normalised)) {
     paste("##quality used at final iteration:", threshold, collapse = " "), 
     paste("##was it outlier after clustering:", outliersByClustering[sam_no], collapse = " "),
     paste("##fraction of outliers:", round(median(vectorWithNumberOfOutliers), digits=3), collapse = " "),
-    wgdLine), fileConn)
+    wgdLine, somaticDenoiseLine), fileConn)
   close(fileConn)
   found_CNVs_total[,10] = (format(as.numeric(found_CNVs_total[,10]), nsmall=3))
   found_CNVs_total[,11] = (format(as.numeric(found_CNVs_total[,11]), nsmall=3))
