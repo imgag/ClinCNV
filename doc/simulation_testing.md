@@ -166,3 +166,26 @@ takes ~12 min per pair, and the original skips a pair whose output folder alread
 exists, so delete half-finished folders before re-running.
 
 The tumor-normal run takes ~5 min split over 4 processes (58k targets, 40 pairs) since the somatic speedup.
+
+## Batch effects and clustering outliers
+
+`--batches K` gives the germline cohort K batches, each with its own per-target efficiency
+profile (lognormal, sd `--batch-sd`, default 0.15), so that the UMAP + HDBSCAN clustering
+(`--minimumNumOfElemsInCluster`) has something to find. `--outliers M` adds M low-quality
+samples, each made from one batch: `noisy` and `noisy_strong` (extra per-target noise, sd 0.15
+and 0.3), `mixed` (60% own batch, 40% another), `lowdepth` (10-20x) and `wavy` (smooth genomic
+waves). `germline/batches.tsv` holds each sample's true batch and outlier type. Without these
+flags the germline cohort is unchanged.
+
+```
+python3 helper_scripts/simulate_cohorts.py --out bsim --cohorts germline --n 120 --batches 6 --outliers 24 --batch-sd 0.05 --seed 5
+Rscript clinCNV.R --normal bsim/germline/normal.cov --bed bsim/bed.bed --out res_bsim --hg38 \
+  --folderWithScript $PWD --minimumNumOfElemsInCluster 12        # no --noPlot: it skips clustering
+```
+
+Compare `res_bsim/clusterization_of_samples.tsv` with `bsim/germline/batches.tsv`. With
+batch sd >= 0.05 HDBSCAN puts almost every sample, outliers included, into its own batch's
+cluster; at 0.03 it leaves a third of the samples unclustered and sometimes merges batches,
+and at 0.02 it finds no cluster (then everything is one cluster, which is right: such batch
+effects are far below the Poisson noise). Outliers with strong genomic waves are the case
+where the attachment rule matters: UMAP places them next to an arbitrary cluster.
