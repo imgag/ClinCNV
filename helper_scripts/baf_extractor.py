@@ -28,6 +28,12 @@ Modes:
                population sites VCF such as GATK's af-only-gnomad, optionally restricted
                to a target BED.
 
+Somatic SNVs (pair and tumor-only, --somatic-vcf): the somatic SNVs of the tumor (Mutect2,
+Strelka2, VarScan2 somatic, ... ; PASS only unless --somatic-keep-filtered) are written to a
+separate file <tumor>_somatic.tsv (same 6 columns) next to <tumor>.tsv. ClinCNV uses them only
+for the whole genome duplication score in the output header, never for calling. Counts come
+from --tumor-bam when given, else from the tumor column of the somatic VCF.
+
 Examples:
   baf_extractor.py vcf --vcf normal.vcf.gz --out bafs/Normal1.tsv
   baf_extractor.py pair --normal-vcf normal.vcf.gz --tumor-bam tumor.bam \\
@@ -36,6 +42,8 @@ Examples:
       --min-af 0.01 --out common_snps_hg38.tsv.gz
   baf_extractor.py tumor-only --panel common_snps_hg38.tsv.gz --tumor-bam tumor.bam \\
       --out bafs/Tumor1.tsv
+  baf_extractor.py pair --normal-vcf normal.vcf.gz --tumor-bam tumor.bam \\
+      --normal-out bafs/Normal1.tsv --tumor-out bafs/Tumor1.tsv --somatic-vcf mutect2.filtered.vcf.gz
 
 The 1.x call `baf_extractor.py input.vcf output.tsv minQual` still works and runs `vcf`
 mode (the output is now the final 6-column ClinCNV format, no awk step needed).
@@ -585,6 +593,7 @@ def run_pair(args) -> None:
         tumor_out.write(chrom, pos, *t)
     normal_out.close()
     tumor_out.close()
+    write_somatic(args, args.tumor_out, exclude={(chrom_key(c), p) for c, p, _, _, _ in sites})
     if sites and tumor_out.n < 0.5 * len(sites):
         log("WARNING: only %d of %d heterozygous normal SNVs have tumor counts. A somatic-only VCF "
             "(Mutect2 without --genotype-germline-sites, Strelka2) leaves out germline sites; use "
@@ -611,9 +620,53 @@ def run_tumor_only(args) -> None:
         if enough_depth(c, args):
             writer.write(chrom, pos, *c)
     writer.close()
+    write_somatic(args, args.out)
     if args.tumor_vcf and not args.tumor_bam:
         log("note: from a VCF only panel sites the caller reported are written; homozygous-reference "
             "sites are usually missing. --tumor-bam gives all covered panel sites.")
+
+
+def somatic_out_path(args, tumor_out: str) -> str:
+    if args.somatic_out:
+        return args.somatic_out
+    stem = tumor_out[:-3] if tumor_out.endswith(".gz") else tumor_out
+    stem, ext = os.path.splitext(stem)
+    return stem + "_somatic" + (ext or ".tsv") + (".gz" if tumor_out.endswith(".gz") else "")
+
+
+def write_somatic(args, tumor_out: str, exclude=None) -> None:
+    """Somatic SNVs of the tumor -> <tumor>_somatic.tsv (used by ClinCNV only for the WGD score)."""
+    if not args.somatic_vcf:
+        return
+    reader = VcfReader(args.somatic_vcf)
+    idx = reader.sample_index(args.somatic_sample or args.tumor_sample, "tumor")
+    single = len(reader.samples) == 1
+    opts = count_options(args)
+    exclude = exclude or set()
+    sites, skipped_filter, skipped_germline = [], 0, 0
+    for rec in reader:
+        alt = rec.biallelic_snv()
+        if not alt:
+            continue
+        if not args.somatic_keep_filtered and not rec.passed():
+            skipped_filter += 1
+            continue
+        key = (chrom_key(rec.chrom), rec.pos)
+        if key in exclude:
+            skipped_germline += 1
+            continue
+        sites.append((rec.chrom, rec.pos, rec.ref, alt, allele_counts(rec, rec.sample(idx), alt, single, opts)))
+    log("%s: %d somatic SNVs (%d not PASS, %d at heterozygous germline sites skipped)" %
+        (args.somatic_vcf, len(sites), skipped_filter, skipped_germline))
+    if args.tumor_bam:
+        counter = BamCounter(args.tumor_bam, args.reference, args.min_mapq, args.min_baseq)
+        bam_counts = counter.count([(c, p, r, a) for c, p, r, a, _ in sites])
+        sites = [(c, p, r, a, bam_counts.get((chrom_key(c), p))) for c, p, r, a, _ in sites]
+    writer = BafWriter(somatic_out_path(args, tumor_out), False, TUMOR_COLOR)
+    for chrom, pos, ref, alt, counts in sites:
+        if enough_depth(counts, args) and counts[1] > 0:
+            writer.write(chrom, pos, *counts)
+    writer.close()
 
 
 class TargetRegions:
@@ -737,6 +790,15 @@ def add_filter_options(p, qual=True) -> None:
     g.add_argument("--no-igv", action="store_true", help="do not write IGV tracks")
 
 
+def add_somatic_options(p) -> None:
+    g = p.add_argument_group("somatic SNVs (for ClinCNV's whole genome duplication score only)")
+    g.add_argument("--somatic-vcf", help="somatic SNV calls of the tumor (Mutect2, Strelka2, ...)")
+    g.add_argument("--somatic-sample", help="tumor column of the somatic VCF (default: --tumor-sample, "
+                   "##tumor_sample, a column called TUMOR, or the only one)")
+    g.add_argument("--somatic-out", help="output (default: <tumor out>_somatic.tsv)")
+    g.add_argument("--somatic-keep-filtered", action="store_true", help="also somatic SNVs that did not PASS")
+
+
 def add_bam_options(p) -> None:
     g = p.add_argument_group("BAM/CRAM counting (needs pysam)")
     g.add_argument("--reference", help="reference FASTA, for CRAM")
@@ -769,6 +831,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_count_options(p)
     add_filter_options(p)
     add_bam_options(p)
+    add_somatic_options(p)
     p.set_defaults(func=run_pair)
 
     p = sub.add_parser("tumor-only", help="BAF of a tumor at the SNVs of a common-SNP panel")
@@ -782,6 +845,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_count_options(p)
     add_filter_options(p, qual=False)
     add_bam_options(p)
+    add_somatic_options(p)
     p.set_defaults(func=run_tumor_only)
 
     p = sub.add_parser("build-panel", help="panel of common biallelic SNVs from a population sites VCF")

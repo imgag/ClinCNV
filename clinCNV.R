@@ -155,6 +155,9 @@ option_list = list(
   make_option("--guideBaseline", type="character", default=NULL, 
               help="For complex samples with potential whole-genome duplication - string denoting which region you suspect to be diploid so tool will take it is a baseline (format chrN:12345-67890)"),  
   
+  make_option("--WGD", action="store_true", default=F, 
+              help="The tumor has a whole genome duplication: its default state is 2/2 (tetraploid) instead of 1/1, so no diploid region is needed as an anchor. Only for one sample: needs --tumorSample (and --normalSample in tumor-normal mode). See doc/somatic_CNA_analysis.md, Whole genome duplication."),  
+  
   make_option("--notComplexTumor", action="store_true", default=F, 
               help="Sometimes some CNAs happen in the same region twice and leave the signature unrecognizable by simple models. Specify this flag if you don't want the 2nd CNAs to be recognized by ClinCNV."),  
   
@@ -221,6 +224,29 @@ print(paste("We run script located in folder" , opt$folderWithScript, ". Please,
 
 
 
+# Tumor-only mode calls one sample given with --normalSample; --tumorSample works there too
+if (opt$onlyTumor & !is.null(opt$tumorSample)) {
+  if (!is.null(opt$normalSample) && opt$normalSample != opt$tumorSample) {
+    print("In tumor-only mode --tumorSample and --normalSample name the same sample (the tumor to call). Please give only --tumorSample.")
+    quit(status = 1)
+  }
+  opt$normalSample = opt$tumorSample
+  opt$tumorSample = NULL
+  opt$wgdTumorOnlySample = opt$normalSample
+}
+# --WGD is a decision about one tumor, so that tumor has to be named
+if (opt$WGD) {
+  if (!opt$onlyTumor & (is.null(opt$tumor) | is.null(opt$tumorSample) | is.null(opt$normalSample))) {
+    print("--WGD needs --tumorSample and --normalSample (tumor-normal mode): the flag is set for one tumor at a time.")
+    quit(status = 1)
+  }
+  if (opt$onlyTumor & is.null(opt$wgdTumorOnlySample)) {
+    print("--WGD needs --tumorSample (tumor-only mode): the flag is set for one tumor at a time.")
+    quit(status = 1)
+  }
+  print("--WGD: the default state of this tumor is 2/2 (tetraploid), copy numbers are reported in absolute tetraploid terms.")
+}
+
 if (is.null(opt$normal) | is.null(opt$bed)) {
   print("You need to specify file with normal coverages and bed file path at least. Here is the help:")
   print_help(opt_parser)
@@ -230,6 +256,7 @@ if (is.null(opt$normal) | is.null(opt$bed)) {
 
 setwd(opt$folderWithScript)
 source(paste0(opt$folderWithScript, "/generalHelpers.R"))
+source(paste0(opt$folderWithScript, "/somatic/wgdEvidence.R"))
 
 ### PLOTTING OF PICTURES (DOES NOT REALLY NECESSARY IF YOU HAVE IGV SEGMENTS)
 plottingOfPNGs = F

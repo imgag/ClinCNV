@@ -90,6 +90,46 @@ homdels capped at purity 0.775, ...) the numbers were: tumor-normal CN correct
 94%, clonality MAE 0.039, every single-clone tumor with a spurious second
 clone; tumor-only precision 0.698.
 
+## Whole genome duplication
+
+`--wgd-tumors K` makes the first K tumors of each somatic cohort tetraploid without any diploid region: tumor cells are 2/2 outside CNAs (chrX/Y doubled too). A fraction `--wgd-pre-fraction` (default 0.3) of the long CNAs happened before the doubling and is clonal (2/0, 4/0, 4/2); the others change one copy of the 2/2 genome (2/1, 3/2, 3/1, 4/2; never 1/1, which would be a diploid anchor) and can sit in a subclone. Homozygous deletions and amplifications are added as for the other tumors. `--somatic-snvs N` writes N somatic SNVs per tumor to `bafs/<tumor>_somatic.tsv`: 60% clonal, of which, in a WGD tumor, `--wgd-pre-snv` (default 0.5) arose before the doubling (on 2 copies of a 2/2 region), the rest subclonal. WGD tumors and somatic SNVs use their own random streams, so the rest of the cohort is the same as without these options. `truth_samples.tsv` has a `wgd` column.
+
+```
+python3 helper_scripts/simulate_cohorts.py --out wsim  --n 8 --seed 3 --cohorts tumor_normal,tumor_only --wgd-tumors 3 --somatic-snvs 300
+python3 helper_scripts/simulate_cohorts.py --out wsim0 --n 8 --seed 4 --cohorts tumor_normal,tumor_only --wgd-tumors 3 --wgd-pre-fraction 0 --somatic-snvs 300
+
+# default run of all pairs, then the WGD tumors again with --WGD
+Rscript clinCNV.R --normal wsim/tumor_normal/normal.cov --tumor wsim/tumor_normal/tumor.cov --pair wsim/tumor_normal/pairs.txt \
+  --bafFolder wsim/tumor_normal/bafs --bed wsim/bed.bed --out res_wsim --hg38 --folderWithScript $PWD
+Rscript clinCNV.R ... --out res_wsim_wgd --normalSample TN01_N --tumorSample TN01_T --WGD      # and TN02, TN03
+Rscript clinCNV.R --normal wsim/tumor_only/normal.cov --onlyTumor --bafFolder wsim/tumor_only/bafs \
+  --bed wsim/bed.bed --out res_wsim_to --hg38 --folderWithScript $PWD
+Rscript clinCNV.R ... --out res_wsim_to_wgd --tumorSample TO01_T --WGD                           # and TO02, TO03
+```
+
+Results (2026-12-10, 29,099 targets; tumor-normal 2.5 min for 8 pairs in 2 processes). Without `--WGD` the calls of all 8 `wsim` pairs are identical to the previous version. On the three WGD tumors of each cohort, chrX/chrY left out:
+
+| cohort, WGD tumors | run | target precision | CN correct among found CNAs | clonality MAE | main purity (truth) |
+|---|---|---|---|---|---|
+| wsim tumor-normal | default | 0.915 | 15% | 0.232 | 0.7, 0.925, 0.875 (0.533, 0.878, 0.789) |
+| | `--WGD` | 0.962 | 91% | 0.071 | 0.55, 0.875, 0.775 |
+| wsim0 tumor-normal (no pre-WGD CNAs) | default | 0.963 | 31% | 0.223 | 0.875, 0.825, 0.7 (0.793, 0.716, 0.539) |
+| | `--WGD` | 0.947 | 77% | 0.136 | 0.8, 0.725, 0.55 |
+| wsim tumor-only (all chromosomes) | default | 0.980 | 13% | 0.251 | |
+| | `--WGD` | 0.992 | 69% | 0.223 | |
+
+Without `--WGD` a WGD tumor of purity p is fitted with a main clone at 2p/(1+p) and a second clone at about half of it (above: 0.7 and 0.325 for p = 0.533). With `--WGD` the main purity is right, subclone fractions are less accurate (wsim0 TN01: 0.268 for a true 0.509) and spurious subclones appear. On male chrX `--WGD` made more false calls (8 instead of 2 in wsim0 TN01).
+
+SNV score (`##WGD evidence` line) of the default runs, 300 simulated somatic SNVs per tumor:
+
+| | WGD tumors | diploid tumors |
+|---|---|---|
+| wsim tumor-normal | 47, 85, 81 | 1.2, 0.5, 2.0, 8.9, 5.8 |
+| wsim0 tumor-normal | 27, 64, 0.5 | 1.2, 0.7, 0.2, 0, 0.3 |
+| wsim tumor-only | 90, 84, 49 | 0, 0, 0, 10.0, 0 |
+
+With the threshold of 20, 8 of 9 WGD tumors and none of the 13 diploid tumors are flagged. The missed tumor (wsim0 TN03) got its second clone at 0.43 of the main clone, so it was modelled as a real subclone. The Bielski criterion, LOH fraction and ploidy did not flag any simulated tumor (the simulated WGD tumors have little LOH).
+
 ## Benchmark report
 
 `helper_scripts/benchmark_report.py` writes a markdown report with plots for a

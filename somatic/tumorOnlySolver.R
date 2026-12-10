@@ -15,6 +15,10 @@ purity <- seq(from=0.01 * opt$minimumClone, to=1, 0.01 * opt$purityStep)
 
 major_allele_cn = 0:15
 minor_allele_cn = 0:2
+# --WGD: default state 2/2 instead of 1/1; coverage of a state relative to the 2/2 genome at the same purity
+# (see somaticSolver.R); 1/1 becomes a loss, 2/2 is the default state
+wgdBaseline = ifelse(opt$WGD, 2, 1)
+if (opt$WGD) minor_allele_cn = 0:3
 
 cn_states_tumor_only = c()
 actual_major_alleles = c()
@@ -25,15 +29,20 @@ for (pur in purity) {
     for (minor in minor_allele_cn) {
       # without BAF a high-purity homozygous deletion is confused with a heterozygous one,
       # so (0,0) at purity >= 0.8 is only allowed when BAFs are given (removed per sample if no BAF file)
-      if (minor < major | (minor == major & (major > 1 | (major == 0 & (pur < 0.8 | !is.null(opt$bafFolder)))))) {
-        if (minor == 0 & major > 4) next
+      if (opt$WGD) {
+        allowedState = minor < major | (minor == major & major != 2 & (major > 0 | pur < 0.8 | !is.null(opt$bafFolder)))
+      } else {
+        allowedState = minor < major | (minor == major & (major > 1 | (major == 0 & (pur < 0.8 | !is.null(opt$bafFolder)))))
+      }
+      if (allowedState) {
+        if (minor == 0 & major > 4 * wgdBaseline) next
         actual_major_allele = (1 - pur) + pur * major 
         actual_minor_allele = (1 - pur) + pur * minor 
         actual_major_alleles = c(actual_major_alleles, major)
         actual_minor_alleles = c(actual_minor_alleles, minor)
         
         
-        cn_states_tumor_only = c(cn_states_tumor_only, actual_major_allele + actual_minor_allele)
+        cn_states_tumor_only = c(cn_states_tumor_only, (actual_major_allele + actual_minor_allele) / ifelse(opt$WGD, 1 + pur, 1))
         purities <- c(purities, pur)
       }
     }
@@ -456,16 +465,20 @@ for (sam_no in 1:ncol(coverage.normalised)) {
         toyMatrixOfLikeliks = globalMatrixOfLikeliks[which_to_allow,,drop=F]
         toybedFileFiltered = globalBed[which_to_allow,,drop=F]
         
-        copy_numbers_for_penalties = 3 - (local_actual_major_alleles + local_actual_minor_alleles)
+        copy_numbers_for_penalties = (2 * wgdBaseline + 1) - (local_actual_major_alleles + local_actual_minor_alleles)
         copy_numbers_for_penalties[which(copy_numbers_for_penalties > 0)] = 0
+        # the default states (purity 0) are never penalised (their alleles describe the normal cells)
+        copy_numbers_for_penalties[which(local_purities == 0)] = 0
         # same as sweep(toyMatrixOfLikeliks, 2, ..., FUN="+")
         toyMatrixOfLikeliks = toyMatrixOfLikeliks + rep(abs(copy_numbers_for_penalties) * opt$penaltyHigherCopyOneSegment, each=nrow(toyMatrixOfLikeliks))
         
         penaltyForHigherCN = opt$penaltyHigherCopy
-        copy_numbers_for_penalties = 3 - (local_actual_major_alleles + local_actual_minor_alleles)
+        copy_numbers_for_penalties = (2 * wgdBaseline + 1) - (local_actual_major_alleles + local_actual_minor_alleles)
         copy_numbers_for_penalties[which(copy_numbers_for_penalties > 0)] = 0
+        copy_numbers_for_penalties[which(local_purities == 0)] = 0
         penalties = penaltyForHigherCN * abs(copy_numbers_for_penalties)
-        unusualPenalties = opt$penaltyUnusualCN * unusualCopyNumberStates(local_actual_major_alleles, local_actual_minor_alleles)
+        unusualPenalties = opt$penaltyUnusualCN * unusualCopyNumberStates(local_actual_major_alleles, local_actual_minor_alleles, wgdBaseline)
+        unusualPenalties[which(local_purities == 0)] = 0
         penalties = penalties + unusualPenalties
         
         found_CNVs <- as.matrix(find_all_CNVs(minimum_length_of_CNV, threshold, price_per_tile, initial_state, toyMatrixOfLikeliks, initial_state, c(), penalties))
@@ -629,6 +642,28 @@ for (sam_no in 1:ncol(coverage.normalised)) {
   
   
   
+  # --WGD: purities as cell fractions and CN_change as the average copy number over all cells
+  wgdMainPurity = max(c(0, local_purities))
+  if (opt$WGD & nrow(found_CNVs_total) > 0) {
+    found_CNVs_total[,4] = round(as.numeric(found_CNVs_total[,4]) * (1 + wgdMainPurity), 3)
+    found_CNVs_total[,5] = round(wgdCellFraction(as.numeric(found_CNVs_total[,5]), wgdMainPurity), 3)
+  }
+  # whole genome duplication evidence (somatic SNVs are read only here, they are never used for calling)
+  callsForWGD = NULL
+  if (nrow(found_CNVs_total) > 0) {
+    callsForWGD = data.frame(chr=found_CNVs_total[,1], start=as.numeric(found_CNVs_total[,2]), end=as.numeric(found_CNVs_total[,3]),
+                             major=as.numeric(found_CNVs_total[,6]), minor=as.numeric(found_CNVs_total[,7]),
+                             clonality=as.numeric(found_CNVs_total[,5]), stringsAsFactors=F)
+  }
+  # purity 1 is always part of the tumor-only model (germline CNVs), so it is not the tumor's main clone
+  clonesForWGD = unique(local_purities[local_purities > 0 & local_purities < 1])
+  if (length(clonesForWGD) == 0) clonesForWGD = 1
+  if (opt$WGD) clonesForWGD = wgdCellFraction(clonesForWGD, wgdMainPurity)
+  wgdLine = tryCatch(wgdEvidenceLine(readSomaticSNVs(opt$bafFolder, sample_name), callsForWGD, clonesForWGD,
+                                     bedFileFiltered, opt$WGD, paste0(sample_name, "_somatic.tsv")),
+                     error=function(e) paste("##WGD evidence: NA (error:", conditionMessage(e), ")"))
+  print(wgdLine)
+
   finalPValue = 1.0
   fileToOut <- paste0(folder_name, sample_name, paste0("/", sample_name, "_cnvs.tsv"))
   fileConn<-file(fileToOut)
@@ -640,7 +675,8 @@ for (sam_no in 1:ncol(coverage.normalised)) {
     paste("##number of iterations:", iterations, collapse = " "), 
     paste("##quality used at final iteration:", threshold, collapse = " "), 
     paste("##was it outlier after clustering:", outliersByClustering[sam_no], collapse = " "),
-    paste("##fraction of outliers:", round(median(vectorWithNumberOfOutliers), digits=3), collapse = " ")), fileConn)
+    paste("##fraction of outliers:", round(median(vectorWithNumberOfOutliers), digits=3), collapse = " "),
+    wgdLine), fileConn)
   close(fileConn)
   found_CNVs_total[,10] = (format(as.numeric(found_CNVs_total[,10]), nsmall=3))
   found_CNVs_total[,11] = (format(as.numeric(found_CNVs_total[,11]), nsmall=3))

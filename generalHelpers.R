@@ -3,11 +3,12 @@
 # Allele-specific states that need two independent events from 1/1: both alleles changed,
 # except the single-event states 0/0 (homozygous deletion), 2/0 (copy-neutral LOH) and 2/2 (balanced gain).
 # n/1 (one allele amplified, any amplitude) and 1/0 are single events and never unusual.
-unusualCopyNumberStates <- function(major, minor) {
+unusualCopyNumberStates <- function(major, minor, baseline = 1) {
+  # baseline: copies of each allele in the tumor's default state (1 diploid, 2 with --WGD)
   hi = pmax(major, minor)
   lo = pmin(major, minor)
-  bothChanged = (hi != 1) & (lo != 1)
-  singleEvent = (hi == 0 & lo == 0) | (hi == 2 & lo == 0) | (hi == 2 & lo == 2)
+  bothChanged = (hi != baseline) & (lo != baseline)
+  singleEvent = (hi == 0 & lo == 0) | (hi == 2 * baseline & lo == 0) | (hi == 2 * baseline & lo == 2 * baseline)
   bothChanged & !singleEvent
 }
 
@@ -1246,4 +1247,4 @@ remove_top_k_noise <- function(mat, k = 2, pseudo_count = 0.01, row_baselines) {
   denoised_mat[denoised_mat < 0] <- 0
   
   return(denoised_mat)
-}
+}

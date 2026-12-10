@@ -1017,7 +1017,14 @@ find_baseline_level <- function(allowedChromsBafSample, matrixOfLogFoldSample, b
   print(paste0("Mass of clusters for finding diploid state: ", paste(round(weightOfMediansNew[order(array_of_medians)], digits=3), collapse="; ")))
   
   
+  weightOfMediansNew = weightOfMediansNew[order(array_of_medians)]
   array_of_medians = array_of_medians[order(array_of_medians)]
+  # --WGD: the balanced level that covers most of the genome is the 2/2 baseline (a lower balanced level
+  # would be a 1/1 region, i.e. a loss of two copies)
+  if (opt$WGD & length(array_of_medians) > 1) {
+    print(paste("--WGD: the heaviest balanced level", array_of_medians[which.max(weightOfMediansNew)], "is taken as the 2/2 baseline"))
+    array_of_medians = array_of_medians[which.max(weightOfMediansNew)]
+  }
   
   return(array_of_medians)
 }

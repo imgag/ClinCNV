@@ -41,7 +41,7 @@ Pairs themselves are called one after the other; since version 2.0.0 this takes 
 8. In case if you have prior knowledge on number of clones in your tumor and the clonal inference of `ClinCNV` was not accurate you can specify the penalty for additional clones (less penalty = more clones, at most 5; default 100, it was 300 before version 2.0.0):
 `--clonePenalty 300`
 
-Two more penalties shape the clonal structure: `--penaltyHigherCopy` (default 1, per CNA and per extra copy above 3) and `--penaltyHigherCopyOneSegment` (default 0.003, per region and per extra copy above 3). Smaller values allow higher copy numbers at lower cancer cell fractions. `--penaltyUnusualCN` (default 100, per CNA) is a prior against states that need two independent events: both alleles changed, except homozygous deletion 0/0, copy-neutral LOH 2/0 and balanced gain 2/2 (so 3/2, 4/3, 3/3, 3/0 are penalised, 1/0, 2/1 or 15/1 are not). Without it, the model could explain the CNAs of a missing middle clone with such states in a neighbouring clone instead of paying `--clonePenalty`. In tumors with whole-genome doubling, where 3/2 and similar states are common, set it to 0. The old misspelled flags `--pnealtyHigherCopy` and `--pnealtyHigherCopyOneSegment` still work. The defaults were tuned on simulated data (see [benchmark](benchmark/README.md)); noisier real data may need a higher `--clonePenalty`.
+Two more penalties shape the clonal structure: `--penaltyHigherCopy` (default 1, per CNA and per extra copy above 3) and `--penaltyHigherCopyOneSegment` (default 0.003, per region and per extra copy above 3). Smaller values allow higher copy numbers at lower cancer cell fractions. `--penaltyUnusualCN` (default 100, per CNA) is a prior against states that need two independent events: both alleles changed, except homozygous deletion 0/0, copy-neutral LOH 2/0 and balanced gain 2/2 (so 3/2, 4/3, 3/3, 3/0 are penalised, 1/0, 2/1 or 15/1 are not). Without it, the model could explain the CNAs of a missing middle clone with such states in a neighbouring clone instead of paying `--clonePenalty`. With `--WGD` (see [Whole genome duplication](#whole-genome-duplication)) the states are counted from 2/2 instead, so 3/2 or 2/1 are single events there and are not penalised. The old misspelled flags `--pnealtyHigherCopy` and `--pnealtyHigherCopyOneSegment` still work. The defaults were tuned on simulated data (see [benchmark](benchmark/README.md)); noisier real data may need a higher `--clonePenalty`.
 
 9. Variants' QC filtering (`--filterStep`, default 1). This parameter may have 3 values: 0, 1 or 2. 0 means that no QC filtering of variants is performed. 1 means that QC filtering is performed only at the first step of the algorithm (clonal structure inference). 2 means that even final calls will be QC filtered. It is recommended to set it equal to 2 for WES and to 1 for gene panel sequencing.
 `--filterStep 0`
@@ -60,6 +60,52 @@ where chrN:X-Y is the coordinate of this long stretch of homozygous deletion. `C
 
 13. If you do not want to bother with the interpretation of 2 rounds of possible CNVs (or your tumor samples are untreated and early stage), you may turn the support of the 2nd round of CNVs off:
 `--notComplexTumor`
+
+14. If the tumor has a whole genome duplication and no diploid region to anchor the baseline, run it again with `--WGD` (with the sample IDs from step 11). See [Whole genome duplication](#whole-genome-duplication).
+
+## Whole genome duplication
+
+A clean whole genome duplication (WGD) turns 1/1 into 2/2, 2/1 into 4/2 and so on. Coverage ratios and BAFs stay the same, so `ClinCNV` takes the most common balanced level as 1/1. It finds the WGD only when a region stayed diploid (1/1 in a tetraploid tumor): such a region looks like a homozygous deletion and can be given with `--guideBaseline`. Without such an anchor the tumor is described in diploid terms, usually with a main clone and a second clone at about half of it (see below), and the copy numbers are wrong.
+
+**`--WGD`** tells `ClinCNV` that the default state of one tumor is 2/2. It needs `--tumorSample` (and `--normalSample` in tumor-normal mode), because it is a decision about one tumor:
+
+```
+Rscript clinCNV.R ... --normalSample Normal1 --tumorSample Tumor1 --WGD          # tumor-normal
+Rscript clinCNV.R --onlyTumor ... --tumorSample Tumor1 --WGD                       # tumor-only
+```
+
+With `--WGD`:
+
+* The balanced level that covers most of the genome is the 2/2 baseline (with `--guideBaseline`, the region given is taken as 2/2).
+* Every state a/b of the tumor clone is modelled relative to the 2/2 genome: 2/2 is the default state (not reported), 1/1 is a loss, 2/1 a single-copy loss, 3/2 a single-copy gain, 4/0 copy-neutral LOH. `--penaltyHigherCopy*` start above 5 copies instead of 3, and `--penaltyUnusualCN` counts the changed alleles from 2/2 (so 3/1, 1/1 and 3/3 are two-event states, 0/0, 4/0 and 4/4 are not).
+* `major_CN_allele`, `minor_CN_allele` and `tumor_CN_change` are absolute copy numbers of the tetraploid tumor; `tumor_clonality` and the clonalities in the header are cell fractions; `CN_change` is the average copy number over all cells, as without the flag. The `state` column says `IMBALANCE` for copy-neutral states with both alleles present (3/1), `LOH` for 4/0, `AMP`/`DEL` relative to 4 copies. The header ploidy is about 4.
+* Male chrX/chrY are expected at 2 copies in tumor cells.
+* Only tetraploid tumors are modelled (no second doubling).
+
+Technically, a state a/b at purity p has coverage (2 (1 - p) + p (a + b)) / (2 + 2p) relative to the baseline. For a subclone at cell fraction f in a tumor of purity P this is exact with a model purity f' = f / (1 + P - f) (same coverage and BAF), so the clone search is unchanged and the output converts f' back to f.
+
+On 9 simulated tetraploid tumors without a diploid region (6 tumor-normal, 3 tumor-only), the share of detected CNAs with the right copy number went from 15%, 31% and 13% without the flag to 91%, 77% and 69% with it, and the main purity was within 0.02 of the truth in every tumor-normal case; see [simulation_testing.md](simulation_testing.md#whole-genome-duplication).
+
+### Is my tumor genome-doubled? The `##WGD evidence` header line
+
+Every somatic output (tumor-normal and tumor-only, with or without `--WGD`) has a line like
+
+```
+##WGD evidence (baseline 1/1): SNV score 2/2 vs 1/1 baseline: 47.0 (log-likelihood ratio; 254 somatic SNVs in CN-neutral regions, clonal peak at VAF 0.35, 62 SNVs in the extra WGD peak at VAF 0.175; >= 20 is strong evidence for 2/2); clone 0.325 is 0.46 of the main clone 0.7, which is also how a WGD tumor of purity 0.538 looks without --WGD (coverage and BAF can not tell the two apart); Bielski et al. 2018 (major CN >= 2 on > 50% of the autosomes): 0.056 - not met; LOH fraction: 0.044 (> 0.5 hints at WGD); ploidy: 2.01 (> 2.7 hints at WGD); whole genome duplication is suspected, try to rerun with WGD flag!
+```
+
+The last sentence is added (only without `--WGD`) when the SNV score is >= 20, the LOH fraction is above 0.5 or the ploidy above 2.7. If the calls already have major copy number >= 2 on more than half of the autosomes (a diploid anchor was found), the line says so instead.
+
+**SNV score.** It needs the somatic SNVs of the tumor in `<bafFolder>/<TumorID>_somatic.tsv` (same 6 columns as a BAF file; `helper_scripts/baf_extractor.py --somatic-vcf` writes it, see [baf_extraction.md](baf_extraction.md#somatic-snvs-for-the-wgd-score)). They are used only for this score, never for calling. A mutation that arose before the doubling sits on 2 of the 4 copies, a later one on 1. Without the file the score is NA and the other parts are still reported.
+
+Only somatic SNVs of autosomal regions without a called CNA are used. With the main clone purity P from the run, a diploid tumor has its clonal SNVs at VAF x = P/2 (one copy of 1/1). The 1/1 model is that peak, the subclones `ClinCNV` found, a neutral-evolution tail of subclonal SNVs (VAF density 1/v^2) below x and uniform noise. The 2/2 model adds one peak, and the score is the log-likelihood ratio (natural log, >= 0):
+
+* a peak at x/2. A WGD tumor of purity p is usually fitted without `--WGD` with its main clone at 2p/(1+p) (pre-WGD SNVs on 2 of 4 copies then sit at x) and a second clone at about half of it: post-WGD SNVs (1 of 4 copies) sit at x/2. To a diploid model a tetraploid cell is two diploid "half cells", so coverage, BAF and SNV VAFs of the WGD tumor are exactly those of a diploid tumor whose main clone split into two halves. What tips the balance is that a real diploid subclone at exactly half of the main clone is a coincidence, while the WGD predicts it; a subclone that `ClinCNV` found away from half (more than 0.05 off) gets its own peak in both models.
+* a peak at 2x (if P < 0.5): the WGD tumor fitted with its main clone at p/(1+p); pre-WGD SNVs then sit at 2x = P, where no diploid clone can put a clonal SNV of a CN-neutral region.
+
+On simulated data (300 somatic SNVs per tumor, about 250 of them in CN-neutral regions) the score was 27 to 90 for 8 of 9 WGD tumors and below 10.1 for all 13 diploid tumors; the missed WGD tumor had its second clone estimated at 0.43 of the main clone, just outside the 0.05 tolerance. Diploid tumors with a real subclone at half of the main clone that `ClinCNV` did not report can score high: treat the score as evidence, not proof. Somatic calls must be free of germline variants (a matched normal or a good panel of normals), since germline SNVs at VAF 0.5 can look like a pre-WGD peak in pure tumors. Exomes with few somatic SNVs (tens) give small scores.
+
+**Heuristics on the calls.** Bielski et al. 2018 (Nat Genet 50:1189) call a tumor genome-doubled when more than 50% of the autosomal genome has major copy number >= 2. Without `--WGD` and without a diploid anchor this is rarely met, because the WGD is not seen; with `--WGD` it is met by construction. The LOH fraction (minor copy number 0) and the ploidy are also given; LOH on more than half of the genome or a ploidy above 2.7 are commonly taken as signs of WGD. All three are computed on targets (autosomes), ignoring clonality.
 
 ## WGS
 
@@ -91,7 +137,7 @@ Rscript clinCNV.R --onlyTumor --normal normals_and_tumors.cov --bed bedFile.bed 
   --bafFolder /example/BAFs --out /your_output_folder --scoreS 150
 ```
 
-Add `--normalSample TumorID` to call one tumor only; all samples are still used to estimate the background. Germline CNVs of the tumor are reported too, since there is no normal to subtract them. The other somatic parameters (`--scoreS`, `--lengthS`, `--minimumPurity`, `--minimumClone`, `--clonePenalty`, `--purityStep`) work as in the tumor-normal mode; tumor-only allows up to 4 clones. Homozygous deletions at purity 0.8 or higher are only called when the tumor has a BAF file.
+Add `--tumorSample TumorID` (or, as before, `--normalSample TumorID`) to call one tumor only; all samples are still used to estimate the background. Germline CNVs of the tumor are reported too, since there is no normal to subtract them. The other somatic parameters (`--scoreS`, `--lengthS`, `--minimumPurity`, `--minimumClone`, `--clonePenalty`, `--purityStep`) work as in the tumor-normal mode; tumor-only allows up to 4 clones. Homozygous deletions at purity 0.8 or higher are only called when the tumor has a BAF file.
 
 On simulated data (see [simulation_testing.md](simulation_testing.md)) tumor-only finds most clonal CNAs with high precision, but subclones below a cell fraction of about 0.25 are often missed.
 
@@ -281,7 +327,7 @@ Results of somatic CNA calling are summarised in a table:
 
 Top three lines just show the type of the analysis, the `ClinCNV` version used and when the analysis was finished and may be ignored.
 
-The fourth line is informative. At first, _QC_ shows predicted False Discovery Rate. It is measured as the percentage of CNVs that were detected as allele imbalanced, but show no deviation in BAFs. _gender of sample_ is, actually, gender of sample. Then there is estimated ploidy (rarely equal exactly to to 2 even if no CNAs were detected since it is estimated from coverage and it is, after all the transformations, continuous-like). Then clonality -- it shows different sub-clones' cancer cell fraction. The biggest number is considered as _purity_ of the tumor. Other numbers are given relatively to all the DNA sequenced, thus, not normalized by purity.
+The fourth line is informative (the last header line, `##WGD evidence`, is explained in [Whole genome duplication](#whole-genome-duplication)). At first, _QC_ shows predicted False Discovery Rate. It is measured as the percentage of CNVs that were detected as allele imbalanced, but show no deviation in BAFs. _gender of sample_ is, actually, gender of sample. Then there is estimated ploidy (rarely equal exactly to to 2 even if no CNAs were detected since it is estimated from coverage and it is, after all the transformations, continuous-like). Then clonality -- it shows different sub-clones' cancer cell fraction. The biggest number is considered as _purity_ of the tumor. Other numbers are given relatively to all the DNA sequenced, thus, not normalized by purity.
 
 Next line has column names. What they denote:
 

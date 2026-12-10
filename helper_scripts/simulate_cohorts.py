@@ -235,6 +235,149 @@ def add_somatic(normal, name, chroms, chrom_idx, rng, args):
     return t, purity, n_clones, fractions
 
 
+def add_somatic_wgd(normal, name, chroms, chrom_idx, rng, args):
+    """Tetraploid tumor (clonal whole genome doubling) without any diploid region.
+
+    Every tumor cell is 2/2 outside CNAs. Pre-WGD events happen in the diploid
+    ancestor and are doubled (1/0 -> 2/0, 2/0 -> 4/0, 2/1 -> 4/2), so they are
+    clonal. Post-WGD events change one copy of a 2/2 genome (3/2, 2/1, 3/1 two
+    events; never 1/1, which would be a diploid anchor) and can be subclonal.
+    hapA/hapB are expected copies over all cells: normal cells (1 - purity) 1/1,
+    main clone cells outside the subclone 2/2 (or the pre-WGD state), subclone
+    cells the event state."""
+    t = Sample(name, normal.sex, len(chroms))
+    t.hapA, t.hapB = normal.hapA.copy(), normal.hapB.copy()
+    t.events = list(normal.events)
+    free = normal.free.copy()
+    for ev in normal.events:
+        free[ev[1]] = False
+    purity = round(float(rng.uniform(args.min_purity, args.max_purity)), 3)
+    fractions = [purity]
+    if rng.random() < 0.5:
+        fractions.append(round(purity * float(rng.uniform(0.35, 0.65)), 3))
+    # baseline: all autosomal targets of tumor cells are 2/2 (normal cells 1/1)
+    auto = np.zeros(len(chroms), bool)
+    for c in AUTOSOMES:
+        auto[chrom_idx.get(c, [])] = True
+    base = auto & free
+    t.hapA[base] = (1 - purity) * 1 + purity * 2
+    t.hapB[base] = (1 - purity) * 1 + purity * 2
+    t.wgd_base = base.copy()
+    # chrX/Y of tumor cells are doubled too
+    for c in ("chrX", "chrY"):
+        idx = chrom_idx.get(c, [])
+        t.hapA[idx] = normal.hapA[idx] * (1 + purity)
+        t.hapB[idx] = normal.hapB[idx] * (1 + purity)
+    spacing = args.spacing
+    n_events = int(rng.integers(args.min_long, args.max_long + 1))
+    for _ in range(n_events):
+        mb = rng.uniform(2, 20)
+        length = max(int(mb * 1e6 / spacing), 15)
+        if rng.random() < args.wgd_pre_fraction:
+            major, minor = [(2, 0), (2, 0), (4, 0), (4, 2)][rng.integers(4)]
+            clone, f = 0, purity
+        else:
+            major, minor = [(3, 2), (2, 1), (2, 1), (3, 2), (3, 1), (4, 2)][rng.integers(6)]
+            clone = 1 if (len(fractions) == 2 and rng.random() < 0.4) else 0
+            f = fractions[clone]
+        seg = pick_segment(free, chrom_idx, AUTOSOMES, length, rng)
+        if seg is None:
+            continue
+        t.hapA[seg] = (1 - purity) * 1 + (purity - f) * 2 + f * major
+        t.hapB[seg] = (1 - purity) * 1 + (purity - f) * 2 + f * minor
+        t.wgd_base[seg] = False
+        t.events.append(("somatic", seg, major, minor, f, clone))
+    for _ in range(2):  # homozygous deletions, clonal
+        seg = pick_segment(free, chrom_idx, AUTOSOMES, int(rng.integers(10, 16)), rng)
+        if seg is not None:
+            t.hapA[seg] = t.hapB[seg] = 1 - purity
+            t.wgd_base[seg] = False
+            t.events.append(("somatic", seg, 0, 0, purity, 0))
+    for _ in range(2):  # high-copy amplifications, clonal
+        cn = int(rng.integers(10, 15))
+        seg = pick_segment(free, chrom_idx, AUTOSOMES, int(rng.integers(10, 16)), rng)
+        if seg is not None:
+            t.hapA[seg] = (1 - purity) + purity * (cn - 2)
+            t.hapB[seg] = (1 - purity) + purity * 2
+            t.wgd_base[seg] = False
+            t.events.append(("somatic", seg, cn - 2, 2, purity, 0))
+    t.wgd = True
+    return t, purity, len(fractions), fractions
+
+
+def somatic_state(tumor, purity, fractions):
+    """Per target: (cell fraction, major, minor) of the tumor clone state used to
+    place somatic SNVs; targets without a CNA get the baseline (1/1, or 2/2 if WGD)."""
+    n = len(tumor.hapA)
+    wgd = getattr(tumor, "wgd", False)
+    f = np.full(n, purity)
+    a = np.full(n, 2 if wgd else 1)
+    b = np.full(n, 2 if wgd else 1)
+    for origin, seg, major, minor, frac, clone in tumor.events:
+        if origin == "somatic":
+            f[seg], a[seg], b[seg] = frac, major, minor
+    return f, a, b
+
+
+def write_somatic_snvs(path, tumor, purity, fractions, chroms, starts, depth, rng, args):
+    """Somatic SNVs of a tumor, ClinCNV BAF format (<tumor>_somatic.tsv).
+
+    Clonal SNVs (in all tumor cells): with WGD, a fraction --wgd-pre-snv arose
+    before the doubling and sits on all copies of its haplotype that came from
+    the doubling (multiplicity 2 on a 2/2 genome), the others on one copy.
+    Without WGD a clonal SNV sits on one copy, or (half of the time, in gained
+    regions) on all copies of the gained haplotype. Subclonal SNVs: in a
+    simulated subclone or in a small private cell fraction, one copy."""
+    n = len(chroms)
+    k = min(args.somatic_snvs, n)
+    idx = np.sort(rng.choice(n, k, replace=False))
+    f_ev, a_ev, b_ev = somatic_state(tumor, purity, fractions)
+    wgd = getattr(tumor, "wgd", False)
+    auto = np.isin(chroms[idx], AUTOSOMES)
+    with open(path, "w") as fh:
+        for j, i in enumerate(idx):
+            if not auto[j]:
+                continue
+            on_a = rng.random() < 0.5
+            copies = a_ev[i] if on_a else b_ev[i]
+            if copies == 0:
+                continue
+            r = rng.random()
+            if r < 0.6:  # clonal
+                cells = purity
+                if wgd:
+                    if rng.random() < args.wgd_pre_snv:
+                        m = min(copies, 2) if copies <= 2 else (copies if f_ev[i] >= purity and copies % 2 == 0 else 2)
+                    else:
+                        m = 1
+                else:
+                    m = copies if (copies > 1 and rng.random() < 0.5) else 1
+                # an SNV in a subclonal CNA region: the CNA cells carry 'copies', others the baseline
+                if f_ev[i] < purity:
+                    base = 2 if wgd else 1
+                    mut = (purity - f_ev[i]) * min(m, base) + f_ev[i] * min(m, copies)
+                else:
+                    mut = cells * m
+            else:  # subclonal, one copy
+                if len(fractions) > 1 and rng.random() < 0.5:
+                    cells = fractions[1]
+                else:
+                    cells = purity * float(rng.uniform(0.1, 0.35))
+                mut = cells * 1
+            tot = tumor.hapA[i] + tumor.hapB[i]
+            if tot <= 0:
+                continue
+            vaf = min(mut / tot, 1.0)
+            dp = rng.poisson(depth * tot / 2.0)
+            if dp < 10:
+                continue
+            alt = rng.binomial(dp, vaf)
+            if alt < 3:
+                continue
+            pos = starts[i] + 30
+            fh.write("%s\t%d\t%d\t%s_%d\t%.4f\t%d\n" % (chroms[i], pos, pos, chroms[i], pos, alt / dp, dp))
+
+
 # ------------------------------------------------------------- output ----
 
 def write_cov(path, chroms, starts, ends, samples, coverages):
@@ -281,7 +424,7 @@ def write_baf(path, sample, germline, snvs, chroms, starts, depth, rng, het_bala
 
 def write_truth(folder, chroms, starts, ends, rows, samples_rows):
     with open(os.path.join(folder, "truth_samples.tsv"), "w") as fh:
-        fh.write("sample\tsex\tpurity\tn_clones\tcell_fractions\tpaired_normal\n")
+        fh.write("sample\tsex\tpurity\tn_clones\tcell_fractions\tpaired_normal\twgd\n")
         for r in samples_rows:
             fh.write("\t".join(map(str, r)) + "\n")
     with open(os.path.join(folder, "truth_cnvs.tsv"), "w") as fh:
@@ -319,6 +462,14 @@ def main():
     ap.add_argument("--min-long", type=int, default=10)
     ap.add_argument("--max-long", type=int, default=30)
     ap.add_argument("--cohorts", default="germline,tumor_normal,tumor_only")
+    ap.add_argument("--wgd-tumors", type=int, default=0,
+                    help="the first K tumors of each somatic cohort are tetraploid (whole genome doubling, no diploid region)")
+    ap.add_argument("--wgd-pre-fraction", type=float, default=0.3,
+                    help="fraction of CNAs of a WGD tumor that happened before the doubling (2/0, 4/0, 4/2)")
+    ap.add_argument("--wgd-pre-snv", type=float, default=0.5,
+                    help="fraction of clonal somatic SNVs of a WGD tumor that arose before the doubling")
+    ap.add_argument("--somatic-snvs", type=int, default=0,
+                    help="somatic SNVs per tumor, written to bafs/<tumor>_somatic.tsv (0 = none)")
     ap.add_argument("--offtarget-bin", type=int, default=100000,
                     help="off-target bin length in bp for tumor-normal and tumor-only; 0 = no off-targets")
     ap.add_argument("--offtarget-depth", type=float, default=0.05,
@@ -372,7 +523,7 @@ def main():
         write_cov(os.path.join(d, "normal.cov"), chroms, starts, ends, samples, covs)
         write_truth(d, chroms, starts, ends,
                     [(s.name, e) for s in samples for e in s.events],
-                    [(s.name, s.sex, 0, 0, "", "") for s in samples])
+                    [(s.name, s.sex, 0, 0, "", "", 0) for s in samples])
         print("germline: %d samples" % len(samples))
 
     for mode in ("tumor_normal", "tumor_only"):
@@ -385,14 +536,23 @@ def main():
         for i in range(1, args.n + 1):
             nrm = new_germline("%s%02d_N" % (prefix, i), chroms, chrom_idx, rng)
             tum, pur, ncl, fr = add_somatic(nrm, "%s%02d_T" % (prefix, i), chroms, chrom_idx, rng, args)
+            # WGD tumors and somatic SNVs use their own random streams: without them the cohort is unchanged
+            if i <= args.wgd_tumors:
+                wrng = np.random.default_rng([args.seed, 11, i, 0 if mode == "tumor_normal" else 1])
+                tum, pur, ncl, fr = add_somatic_wgd(nrm, tum.name, chroms, chrom_idx, wrng, args)
             normals.append(nrm)
             tumors.append(tum)
             snvs = make_snvs(n, rng, args.snv_rate)
             if mode == "tumor_normal":
                 write_baf(os.path.join(d, "bafs", nrm.name + ".tsv"), nrm, nrm, snvs, chroms, starts, depth(), rng, args.het_balance)
             write_baf(os.path.join(d, "bafs", tum.name + ".tsv"), tum, nrm, snvs, chroms, starts, depth(), rng, args.het_balance)
-            sample_rows.append((nrm.name, nrm.sex, 0, 0, "", ""))
-            sample_rows.append((tum.name, tum.sex, pur, ncl, ";".join(map(str, fr)), nrm.name))
+            sample_rows.append((nrm.name, nrm.sex, 0, 0, "", "", 0))
+            if args.somatic_snvs > 0:
+                srng = np.random.default_rng([args.seed, 13, i, 0 if mode == "tumor_normal" else 1])
+                write_somatic_snvs(os.path.join(d, "bafs", tum.name + "_somatic.tsv"), tum, pur, fr,
+                                   chroms, starts, float(srng.uniform(args.min_depth, args.max_depth)), srng, args)
+            sample_rows.append((tum.name, tum.sex, pur, ncl, ";".join(map(str, fr)), nrm.name,
+                                1 if getattr(tum, "wgd", False) else 0))
             truth_rows += [(nrm.name, e) for e in nrm.events]
             truth_rows += [(tum.name, e) for e in tum.events]
         ncov = [simulate_coverage(s, depth(), efficiency, rng) for s in normals]

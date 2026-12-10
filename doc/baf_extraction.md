@@ -104,6 +104,18 @@ curl -s https://storage.googleapis.com/gatk-best-practices/somatic-b37/af-only-g
 
 Other sources work with the same command: gnomAD v4 sites VCFs (GRCh38 only, per chromosome, much larger), the 1000 Genomes Project (phase 3 for GRCh37, the 30x NYGC call set for GRCh38; INFO `AF`), or dbSNP VCFs with the `CAF` field (`--af-field CAF`). For a quick start, GATK's `small_exac_common_3` files (same bucket, `somatic-hg38/small_exac_common_3.hg38.vcf.gz` and `somatic-b37/small_exac_common_3.vcf`) are ready-made exome panels of ~60,000 SNVs with AF 0.05-0.5 and can be given to `--panel` directly.
 
+## Somatic SNVs for the WGD score
+
+`pair` and `tumor-only` take `--somatic-vcf` with the somatic SNV calls of the tumor (Mutect2 after FilterMutectCalls, Strelka2, VarScan2 somatic, ...). They are written to a separate file `<tumor>_somatic.tsv` next to `<tumor>.tsv`, in the same 6 columns:
+
+```
+python3 baf_extractor.py pair --normal-vcf Normal1.vcf.gz --tumor-bam Tumor1.bam \
+    --normal-out bafs/Normal1.tsv --tumor-out bafs/Tumor1.tsv --somatic-vcf Tumor1.somatic.vcf.gz
+# writes bafs/Normal1.tsv, bafs/Tumor1.tsv and bafs/Tumor1_somatic.tsv
+```
+
+ClinCNV reads `<TumorID>_somatic.tsv` only for the whole genome duplication score in the `##WGD evidence` header line ([somatic_CNA_analysis.md](somatic_CNA_analysis.md#whole-genome-duplication)), never for calling; the BAF file used for calling is the same with or without `--somatic-vcf`. Only biallelic SNVs that PASS are written (`--somatic-keep-filtered` writes all), and in `pair` mode SNVs at heterozygous germline sites of the normal are skipped. The counts come from `--tumor-bam` when given, else from the tumor column of the somatic VCF (`--somatic-sample`, default `--tumor-sample`, Mutect2's `##tumor_sample`, a column called TUMOR, or the only column). `--somatic-out` sets another file name. Somatic calls should be free of germline variants: in tumor-only mode use a panel of normals and a population filter.
+
 ## Single sample
 
 ```

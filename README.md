@@ -59,6 +59,11 @@ The fixes behind these numbers:
 - Tumor-only: the expected BAF on male chrX and chrY is right now, so these chromosomes are no longer called as LOH; homozygous deletions in high-purity tumors (>= 0.8) are allowed when the sample has a BAF file.
 - Off-target coverage: tumor-only and tumor-normal runs no longer crash with off-target data, and three off-target filters that used on-target data by mistake are fixed.
 
+**Whole genome duplication**
+
+- New `--WGD` for one tumor (`--tumorSample`, plus `--normalSample` in tumor-normal mode): the default state becomes 2/2, so a tetraploid tumor no longer needs a diploid region as anchor. On simulated tetraploid tumors the share of CNAs with the right copy number went from 13-31% to 69-91%.
+- Every somatic output has a `##WGD evidence` header line: a score of 2/2 versus 1/1 baseline from the tumor's somatic SNVs (optional `<TumorID>_somatic.tsv` in the BAF folder, used for nothing else), the Bielski et al. 2018 criterion, the LOH fraction and the ploidy, and "whole genome duplication is suspected, try to rerun with WGD flag!" when the evidence is strong. See [Whole genome duplication](doc/somatic_CNA_analysis.md#whole-genome-duplication).
+
 **Germline**
 
 - `--superRecall` restarts from its given value for every sample. In 1.x a raised threshold carried over to all later samples.
@@ -212,7 +217,7 @@ chrI[char] \t start[int] \t end[int] \t id[char, e.g. chr_pos] \t altAlleleFrequ
 chr1    2488153 2488153 chr1_2488153    0.4913  289
 ```
 
-[helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py) writes these files from VCFs or BAMs, see [Preparing the input files](#preparing-the-input-files). Name each file after its sample (`TumorSample1.tsv`) and put tumor and normal files into one folder for `--bafFolder`. Samples without a BAF file are called from coverage only. ClinCNV writes its BAF plots and tracks into a `results` subfolder of that folder, so give every parallel ClinCNV process its own copy of it.
+[helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py) writes these files from VCFs or BAMs, see [Preparing the input files](#preparing-the-input-files). Name each file after its sample (`TumorSample1.tsv`) and put tumor and normal files into one folder for `--bafFolder`. Samples without a BAF file are called from coverage only. An optional `<TumorID>_somatic.tsv` in the same format with the tumor's somatic SNVs is used only for the whole genome duplication score in the output header, never for calling. ClinCNV writes its BAF plots and tracks into a `results` subfolder of that folder, so give every parallel ClinCNV process its own copy of it.
 
 ### Pairs file (tumor-normal)
 
@@ -307,7 +312,7 @@ Defaults are in brackets. `Rscript clinCNV.R --help` prints the same list.
 | `--colNum` | Column of the `.cov` files where the samples start [4]. |
 | `--folderWithScript` | Folder with `clinCNV.R` [current folder]. |
 | `--hg38` | Use hg38 cytobands (default hg19). |
-| `--normalSample`, `--tumorSample` | Call only this sample (germline, tumor-only) or this pair (tumor-normal). All samples are still used to estimate the parameters. |
+| `--normalSample`, `--tumorSample` | Call only this sample (germline, tumor-only) or this pair (tumor-normal). All samples are still used to estimate the parameters. In tumor-only mode `--tumorSample` names the tumor (same as `--normalSample`). |
 | `--reanalyseCohort` | Re-call every sample. Without it, samples that already have an output folder are skipped. |
 | `--numberOfThreads` | Number of parallel workers; falls back to sequential if they can not be started [1]. |
 | `--visulizationIGV` | Skip writing the IGV tracks (they are written by default). |
@@ -355,6 +360,7 @@ Defaults are in brackets. `Rscript clinCNV.R --help` prints the same list.
 | `--maximumSomaticCN` | Highest copy number considered; higher is slower [30]. |
 | `--degreesOfFreedomStudent` | Degrees of freedom of the Student distribution for coverage; reduce (e.g. to 10) for data with many outliers [1000]. |
 | `--guideBaseline` | Region you know is diploid, e.g. `chr4:54506451-190696238`, for samples where ClinCNV chose the wrong baseline (long homozygous deletions). |
+| `--WGD` | The tumor has a whole genome duplication: its default state is 2/2 instead of 1/1, so no diploid region is needed as an anchor; copy numbers are reported in tetraploid terms. Needs `--tumorSample` (and `--normalSample` for tumor-normal). See [Whole genome duplication](doc/somatic_CNA_analysis.md#whole-genome-duplication). |
 | `--notComplexTumor` | Do not model a second round of CNAs inside an earlier one. |
 | `--shiftToTry` | For samples with a lot of allelic imbalance: which of the candidate diploid baselines to use (ClinCNV prints the candidates in the log) [1]. |
 
