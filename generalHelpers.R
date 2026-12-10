@@ -1,5 +1,16 @@
 
 
+# Allele-specific states that need two independent events from 1/1: both alleles changed,
+# except the single-event states 0/0 (homozygous deletion), 2/0 (copy-neutral LOH) and 2/2 (balanced gain).
+# n/1 (one allele amplified, any amplitude) and 1/0 are single events and never unusual.
+unusualCopyNumberStates <- function(major, minor) {
+  hi = pmax(major, minor)
+  lo = pmin(major, minor)
+  bothChanged = (hi != 1) & (lo != 1)
+  singleEvent = (hi == 0 & lo == 0) | (hi == 2 & lo == 0) | (hi == 2 & lo == 2)
+  bothChanged & !singleEvent
+}
+
 checkBedAndCoverageValidity <- function(bedFile, coverageTable) {
   if (nrow(bedFile) != nrow(coverageTable) | length(which(! (bedFile[,1] %in% coverageTable[,1] & round(bedFile[,2]) %in% round(coverageTable[,2])) )) > 0) {
     print("ERROR: your file with normal coverages have different amount of rows with bed file or coordinates are not matching. It is most probably a technical mistake. Check the input. List of regions not presented:")

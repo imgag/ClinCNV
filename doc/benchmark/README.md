@@ -192,9 +192,27 @@ In the first pass, CNAs with clonality below `--clonalityForChecking` are remove
 | CN correct among found | 95.5% | 95.5% | 96.1% | 95.9% |
 | target precision | 0.993 | 0.993 | 0.993 | 0.990 |
 
+### Prior against unusual copy-number states (`--penaltyUnusualCN`)
+
+Run on 2026-12-10, same 40 pairs, all other defaults as above. Where a middle clone was merged (TN02, TN35), its CNAs were re-explained in the lower clone with higher copy numbers: 2/1 at 0.49 became 3/1 at 0.25, 3/1 at 0.52 became 5/1 at 0.25, 2/2 at 0.49 became 3/3 at 0.25. For n/1 and n/n this is exact: n/1 at cell fraction f and 2/1 at (n-1)f give the same coverage and the same BAF, so only the priors decide, and the old copy-number penalties cost a few units per CNA against `--clonePenalty` 100. The new penalty applies to states that need two independent events (both alleles changed, except 0/0, 2/0, 2/2), one penalty per CNA, in segmentation and in the clone search.
+
+| `--penaltyUnusualCN` | 0 (before) | 10 | 30 | 100 (new default) | 300 |
+|---|---|---|---|---|---|
+| right clone structure, 1/2/3 clones | 18/9/4 = 31 | 31 | 31 | 18/9/5 = 32 | 32 |
+| true clones found / spurious | 63 / 1 | 63 / 1 | 63 / 1 | 64 / 1 | 64 / 1 |
+| target sensitivity / precision | 0.976 / 0.993 | same | same | same | same |
+| CN correct among found CNAs | 95.5% | 95.8% | 95.9% | 96.3% | 96.3% |
+| calls in an unusual state | 14 / 897 | 2 | 1 | 0 | 0 |
+
+- TN35 gets its middle clone back at 100 (0.825, 0.5, 0.225), because its 2/2 CNA at 0.49 can no longer be a 3/3 at 0.25.
+- Copy numbers improve mainly for amplifications (exact major/minor right 63 -> 72 of 80; before, short amplifications were often called with an amplified minor allele, e.g. 8/4 or 6/3 instead of 11/1 or 8/1) and balanced gains 2/2 (102 -> 106 of 112).
+- TN02 still merges its 0.52 clone: there the alternative explanation is 5/1 and 3/1 at 0.25, which this penalty does not touch (one-allele amplifications stay unpenalised, so that a 15/1 amplification is not unexpected). Making high copy numbers of one allele more expensive per region does not help either: `--penaltyHigherCopyOneSegment` 0.03 or 0.1 together with `--penaltyUnusualCN` 100 gives 31/40, because the same equivalence then works the other way and TN40 gets a spurious 0.9 clone (3/1 at 0.45 becomes 2/1 at 0.9).
+- Tumor-only (12 simulated tumors, seed 5): same sensitivity, precision and clone calls; 4 calls change, all to the simulated state (6/2 -> 7/1, 8/2 -> 9/1, 5/2 -> 6/1, 3/0 -> 2/1).
+- Real tumors with whole-genome doubling have many 3/2-like states; for them set `--penaltyUnusualCN 0`. This was not tested here (the simulation has no whole-genome doubling).
+
 ### Remaining errors
 
-Clones at 0.15-0.17 (TN01, TN16, TN21, TN39) sit at the `--minimumClone` edge and are mostly missed. Some middle clones are still merged (TN02 0.52, TN35 0.49), and TN03 (0.33) and TN24 (0.23) lose their subclone to the BAF QC. TN13 still gets one spurious 0.15 clone (a false LOH on chr17).
+Clones at 0.15-0.17 (TN01, TN16, TN21, TN39) sit at the `--minimumClone` edge and are mostly missed. A middle clone is still merged in TN02 (0.52; TN35's 0.49 is found since `--penaltyUnusualCN`), and TN03 (0.33) and TN24 (0.23) lose their subclone to the BAF QC. TN13 still gets one spurious 0.15 clone (a false LOH on chr17).
 
 ### Off-target coverage (separate cohort)
 

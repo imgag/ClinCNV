@@ -164,6 +164,9 @@ option_list = list(
   make_option("--penaltyHigherCopyOneSegment", type="double", default=0.003, 
               help="How big should be penalty for higher copy? This is penalty for each additional copy, one per region in CNV. (smaller values: more big copy-number allowed, lower clonal cancer cell fraction)"),  
   
+  make_option("--penaltyUnusualCN", type="double", default=100, 
+              help="Prior penalty (log-likelihood units, one per CNA) for allele-specific states that need two independent events: both alleles changed, except the single-event states 0/0, 2/0 and 2/2 (e.g. 3/2, 4/3, 3/3, 3/0). Amplifications of one allele (n/1, e.g. 15/1) are not affected."),  
+  
   make_option("--pnealtyHigherCopy", type="double", default=NA, 
               help="deprecated misspelled alias of --penaltyHigherCopy"),  
   
