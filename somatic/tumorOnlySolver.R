@@ -64,6 +64,90 @@ setwd(opt$folderWithScript)
 
 
 
+
+# find_baseline_level() of tumor-normal mode, without the rest of the somatic helpers in this scope
+somaticHelpersForBaseline = new.env()
+sys.source(paste0(opt$folderWithScript, "/somatic/helpersSomatic.R"), envir = somaticHelpersForBaseline)
+
+# Baseline of a tumor-only sample from its BAFs, as in tumor-normal mode (determineAllowedChroms +
+# find_baseline_level): arms whose heterozygous SNPs keep a BAF of 0.5 are allele-balanced, and the
+# lowest cluster of their coverage medians (--shiftToTry) is the diploid baseline. The BAF sites are
+# taken as germline SNPs (a panel of common SNPs, e.g. gnomAD AF > 1% for exomes, > 5% for genomes),
+# so a site with an alternative allele fraction between 0.05 and 0.95 is a heterozygous one.
+# Returns the arms (chr-start-end) or NULL if the BAF file is too small to tell.
+tumorOnlyAllowedArms <- function(bafTable, leftBorders, rightBorders, endsOfChroms) {
+  freqs = as.numeric(bafTable[,5])
+  depths = as.numeric(bafTable[,6])
+  keep = which(!is.na(freqs) & !is.na(depths) & depths > max(median(depths, na.rm=T) / 20, 30) & depths < quantile(depths, 0.975, na.rm=T))
+  bafTable = bafTable[keep,]; freqs = freqs[keep]; depths = depths[keep]
+  heterozygous = freqs > 0.05 & freqs < 0.95
+  if (sum(heterozygous) < 100) return(NULL)
+  heterozygousAlleleShift = median(freqs[heterozygous & freqs > 0.3 & freqs < 0.7])
+  if (is.na(heterozygousAlleleShift)) heterozygousAlleleShift = 0.5
+  alt = round(freqs * depths)
+  # two-sided binomial p-value of every heterozygous site against the heterozygous BAF
+  pLow = pbinom(alt, depths, heterozygousAlleleShift)
+  pHigh = pbinom(alt - 1, depths, heterozygousAlleleShift, lower.tail = F)
+  pvalues = pmin(1, 2 * pmin(pLow, pHigh))
+  autosomal = !bafTable[,1] %in% c("chrX", "chrY", "X", "Y")
+  heterozygousRate = sum(heterozygous & autosomal) / max(1, sum(autosomal))
+
+  evaluated = c()
+  namesOfChromArms = c()
+  for (l in 1:length(leftBorders)) {
+    chrom = names(leftBorders)[l]
+    if (chrom %in% c("chrX", "chrY")) next
+    for (k in 1:2) {
+      if (k == 1) {
+        rowsFromArm = which(bafTable[,1] == chrom & bafTable[,2] <= as.numeric(leftBorders[[l]]))
+        nameOfArm = paste(chrom, 0, leftBorders[[l]], sep="-")
+      } else {
+        rowsFromArm = which(bafTable[,1] == chrom & bafTable[,2] >= as.numeric(rightBorders[[l]]))
+        nameOfArm = paste(chrom, rightBorders[[l]], endsOfChroms[[l]], sep="-")
+      }
+      hetRows = rowsFromArm[heterozygous[rowsFromArm]]
+      if (length(hetRows) > 15) {
+        evaluationOfArm = length(which(pvalues[hetRows] < 0.01)) / length(hetRows)
+        # a clonal LOH at high purity moves heterozygous sites to (nearly) 0 or 1: too few heterozygous sites
+        if (binom.test(length(hetRows), length(rowsFromArm), heterozygousRate, alternative = "less")$p.value < 0.001) {
+          evaluationOfArm = 1.0
+        }
+      } else {
+        evaluationOfArm = 1.0
+      }
+      evaluated = c(evaluated, evaluationOfArm)
+      namesOfChromArms = c(namesOfChromArms, nameOfArm)
+    }
+  }
+  # the same choice of arms as in tumor-normal mode (determineAllowedChroms)
+  pvalueShift = min(0.05, max(mean(evaluated[evaluated <= 0.05]) + 0.01, 0.011))
+  if (is.nan(pvalueShift)) pvalueShift = 0.05
+  indicesOfAllowedChroms = which(evaluated <= pvalueShift)
+  indicesOfAllowedButNotBestChroms = which(evaluated > pvalueShift & evaluated < sort(evaluated)[6])
+  if (length(union(indicesOfAllowedChroms, indicesOfAllowedButNotBestChroms)) < 3) {
+    indicesOfAllowedButNotBestChroms = 1:length(evaluated)
+  }
+  print(paste("Allele-balanced arms by BAF:", length(indicesOfAllowedChroms), "of", length(evaluated),
+              "(fraction of heterozygous SNPs with shifted BAF <=", round(pvalueShift, 3), "), plus",
+              length(setdiff(indicesOfAllowedButNotBestChroms, indicesOfAllowedChroms)), "next best"))
+  namesOfChromArms[union(indicesOfAllowedChroms, indicesOfAllowedButNotBestChroms)]
+}
+
+# Lowest median log2 coverage ratio of an autosomal arm with at least minTargets targets
+lowestArmMedian <- function(logRatios, bed, leftBorders, rightBorders, endsOfChroms, minTargets = 100) {
+  medians = c()
+  for (l in 1:length(leftBorders)) {
+    chrom = names(leftBorders)[l]
+    if (chrom %in% c("chrX", "chrY")) next
+    inChrom = bed[,1] == chrom
+    for (rows in list(which(inChrom & bed[,3] <= as.numeric(leftBorders[[l]])), which(inChrom & bed[,2] >= as.numeric(rightBorders[[l]])))) {
+      if (length(rows) >= minTargets) medians = c(medians, median(logRatios[rows]))
+    }
+  }
+  if (length(medians) == 0) return(NA)
+  min(medians)
+}
+
 startCoordOfNonInterruptedSegment = 1
 shiftsOfCoverage <- c()
 colours = colors()[c(30, 114, 518, 148, 93, 456, 459, 552, 256, 652, 373, 68, 6, 600, 414,30, 114, 518, 148, 93, 456, 459, 552, 256, 652, 373, 68, 6, 600, 414)]
@@ -164,6 +248,42 @@ for (sam_no in 1:ncol(coverage.normalised)) {
   dict_to_output = c()
   
   
+  # Diploid baseline as in tumor-normal mode: the lowest cluster of coverage medians of the arms that
+  # are allele-balanced by BAF (--shiftToTry for another cluster), or the region of --guideBaseline.
+  # Without either, the median of the chromosome medians (above) stays the baseline.
+  bafFileForBaseline = paste0(opt$bafFolder, "/", sample_name, ".tsv")
+  if (!is.null(opt$guideBaseline) | (!is.null(opt$bafFolder) && file.exists(bafFileForBaseline) && file.info(bafFileForBaseline)$size > 0)) {
+    allowedArmsForBaseline = NULL
+    if (is.null(opt$guideBaseline)) {
+      bafForBaseline = read.table(bafFileForBaseline, stringsAsFactors=F, sep="\t")
+      if (!startsWith(as.character(bafForBaseline[1,1]), "chr")) bafForBaseline[,1] = paste0("chr", bafForBaseline[,1])
+      allowedArmsForBaseline = tumorOnlyAllowedArms(bafForBaseline, left_borders, right_borders, ends_of_chroms)
+    }
+    if (!is.null(opt$guideBaseline) | length(allowedArmsForBaseline) > 0) {
+      shiftOfCoverage = somaticHelpersForBaseline$find_baseline_level(allowedArmsForBaseline, log2(coverage.normalised[,sam_no]^2 + 10^-10), bedFileFiltered)
+      print(paste("Potential shift lines of diploid states", paste(round(shiftOfCoverage, digits=4), collapse="; "), " - if there are more than 1 different shift, you may specify which one you want to choose by putting --shiftToTry flag"))
+      if (length(shiftOfCoverage) >= opt$shiftToTry) shiftOfCoverage = shiftOfCoverage[opt$shiftToTry]
+      # plausibility: no arm can lie below a clonal 1/0 at purity 1 (log2 ratio -1); if one does, the
+      # chosen level is a gain (e.g. 2/2, which is allele-balanced too) and the 1/1 arms were too few
+      if (is.null(opt$guideBaseline) && length(shiftOfCoverage) == 1 && !is.na(shiftOfCoverage)) {
+        lowestArm = lowestArmMedian(log2(coverage.normalised[,sam_no]^2 + 10^-10), bedFileFiltered, left_borders, right_borders, ends_of_chroms)
+        if (!is.na(lowestArm) && lowestArm - shiftOfCoverage < -1.15) {
+          print(paste("The baseline from BAF-balanced arms (", round(shiftOfCoverage, 3), ") would put an arm at", round(lowestArm - shiftOfCoverage, 2),
+                      "(below a clonal 1/0), so it is probably a balanced gain; the median of the chromosome medians stays the baseline. Use --guideBaseline to set it."))
+          shiftOfCoverage = NA
+        }
+      }
+      if (length(shiftOfCoverage) == 1 && !is.na(shiftOfCoverage)) {
+        # coverage.normalised is on the square-root scale
+        coverage.normalised[,sam_no] = coverage.normalised[,sam_no] / 2^(shiftOfCoverage / 2)
+        if (sam_no_off) coverage.normalised.off[,sam_no_off] = coverage.normalised.off[,sam_no_off] / 2^(shiftOfCoverage / 2)
+        print(paste("Baseline of", sample_name, "moved by", round(shiftOfCoverage, 4), "(log2 coverage ratio)"))
+      } else if (length(shiftOfCoverage) > 1) {
+        print("Several shifts of coverage specified! We do not apply any shift of coverage.")
+      }
+    }
+  }
+
   matrix_of_likeliks_for_FDR <- form_matrix_of_likeliks_one_sample(1, ncol(coverage.normalised), sam_no, localSds, coverage.normalised, sqrt(cn_states_tumor_only / 2))
   
   likeliks_from_baf = NULL
