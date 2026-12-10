@@ -648,6 +648,35 @@ calculateLocationAndScale <- function(bedFile, coverage, genderOfSamples, autoso
 
 
 
+# Attach samples that are not in a cluster (HDBSCAN noise or a too small cluster) to the
+# cluster whose reference profile normalises them best. The reference of a cluster is the
+# median profile of its members, which is what the cluster's samples are normalised with
+# later; the score is the trimmed mean squared residual of the sample against that profile.
+# The features are square-root coverages, where Poisson noise has a constant variance, so
+# residuals of all regions are comparable; the top 5% of squared residuals are trimmed so that
+# the sample's own CNVs do not decide. Distances in the 2D UMAP embedding are not used for
+# this, because UMAP keeps local neighbourhoods but places samples without close neighbours
+# (exactly the outliers) almost arbitrarily.
+attachOutliersToClusters <- function(coverageForClustering, clustering, significantClusters, outliers) {
+  coverageNormalised = sweep(coverageForClustering, 2, apply(coverageForClustering, 2, median), "/")
+  referenceProfiles = sapply(significantClusters, function(signCluster) {
+    rowQuantiles(coverageNormalised[, which(clustering == signCluster), drop=F], 0.5)
+  })
+  trimmedMeanSquare <- function(residuals) {
+    residuals = (residuals - median(residuals)) ** 2
+    mean(residuals[residuals <= quantile(residuals, 0.95)])
+  }
+  for (elem in which(outliers)) {
+    scores = apply(referenceProfiles, 2, function(profile) trimmedMeanSquare(coverageNormalised[, elem] - profile))
+    closestCluster = significantClusters[which.min(scores)]
+    print(paste("Sample", colnames(coverageForClustering)[elem], "was not clustered and is attached to cluster",
+                closestCluster, "( residual noise", paste(round(sqrt(scores), 4), collapse=" / "), "for clusters",
+                paste(significantClusters, collapse=" / "), ")"))
+    clustering[elem] = closestCluster
+  }
+  return(clustering)
+}
+
 returnClustering2 <- function(minNumOfElemsInCluster) {
   minNumOfElemsInCluster = as.numeric(minNumOfElemsInCluster)
   set.seed(100)
@@ -747,25 +776,18 @@ returnClustering2 <- function(minNumOfElemsInCluster) {
   numOfObservationsInClusters <- table(memb)
   clustering = memb
   
-  significantClusters = which(numOfObservationsInClusters >= numOfElementsInCluster)
+  # cluster 1 is HDBSCAN noise; clusters smaller than the minimum size are dissolved too
+  significantClusters = as.numeric(names(numOfObservationsInClusters)[numOfObservationsInClusters >= numOfElementsInCluster])
+  significantClusters = setdiff(significantClusters, 1)
   
   outliersFromClustering[which(!clustering %in% significantClusters)] = TRUE
   distMatrix = as.matrix(distMatrix)
-  for (i in 1:length(numOfObservationsInClusters)) {
-    if (numOfObservationsInClusters[i] < numOfElementsInCluster | i == 1) {
-      for (elem in which(clustering == i)) {
-        minDist = 10**1000
-        closestCluster = significantClusters[1]
-        for (signCluster in significantClusters) {
-          distanceToSignCluster = median(distMatrix[which(memb == signCluster),elem])
-          if (distanceToSignCluster < minDist) {
-            minDist = distanceToSignCluster
-            closestCluster = signCluster
-          }
-        }
-        clustering[elem] = closestCluster
-      }
-    }
+  if (length(significantClusters) == 0) {
+    print("No cluster of the minimum size was found. All samples are processed as one cluster.")
+    clustering = rep(1, length(clustering))
+    outliersFromClustering = rep(FALSE, length(clustering))
+  } else if (any(outliersFromClustering)) {
+    clustering = attachOutliersToClusters(coverageForClustering, clustering, significantClusters, outliersFromClustering)
   }
   if (!is.null(opt$triosFile)) {
     clustering[-samplesActuallyPlayingRole] = -1

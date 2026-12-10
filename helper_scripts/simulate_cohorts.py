@@ -436,6 +436,61 @@ def write_truth(folder, chroms, starts, ends, rows, samples_rows):
                 origin, major, minor, major + minor, f, clone))
 
 
+def batched_germline(samples, chroms, chrom_idx, efficiency, depth, rng, args, folder):
+    """Germline cohort with batch effects and outlier samples.
+
+    Each batch multiplies the shared target efficiency by its own lognormal
+    per-target profile (sd --batch-sd), the kind of target-specific shift a
+    new capture lot or protocol produces (GC normalisation cannot remove it).
+    Outliers belong to one batch (their truth) but are degraded:
+      noisy        extra per-target lognormal noise, sd 0.15
+      noisy_strong extra per-target lognormal noise, sd 0.30
+      mixed        efficiency is 60% own batch, 40% another batch (log scale)
+      lowdepth     depth 10-20x
+      wavy         smooth multiplicative wave along the genome (amplitude ~0.25 on the log
+                   scale, a few Mb wavelength), like a degraded or badly amplified library
+    Uses its own random stream, so germline CNVs do not change with batches.
+    """
+    brng = np.random.default_rng([args.seed, 17])
+    n = len(chroms)
+    nb = max(1, args.batches)
+    profiles = [brng.normal(0, args.batch_sd, n) for _ in range(nb)]
+    rows, covs = [], []
+    for i, s in enumerate(samples):
+        b = i % nb
+        covs.append(simulate_coverage(s, depth(), efficiency * np.exp(profiles[b]), brng))
+        rows.append((s.name, b + 1, "none"))
+    types = ["noisy", "mixed", "lowdepth", "noisy_strong", "wavy"]
+    for j in range(args.outliers):
+        s = new_germline("GLO%02d" % (j + 1), chroms, chrom_idx, brng)
+        b = int(brng.integers(nb))
+        t = types[j % len(types)]
+        logeff = profiles[b].copy()
+        dep = depth()
+        if t == "noisy":
+            logeff += brng.normal(0, 0.15, n)
+        elif t == "noisy_strong":
+            logeff += brng.normal(0, 0.30, n)
+        elif t == "mixed" and nb > 1:
+            other = (b + 1 + int(brng.integers(nb - 1))) % nb
+            logeff = 0.6 * profiles[b] + 0.4 * profiles[other]
+        elif t == "lowdepth":
+            dep = float(brng.uniform(10, 20))
+        elif t == "wavy":
+            # random walk smoothed over ~30 targets, scaled to sd 0.25
+            w = np.convolve(np.cumsum(brng.normal(0, 1, n + 60)), np.ones(30) / 30, "same")[30:30 + n]
+            w = w - np.convolve(w, np.ones(301) / 301, "same")
+            logeff += 0.25 * w / w.std()
+        covs.append(simulate_coverage(s, dep, efficiency * np.exp(logeff), brng))
+        samples.append(s)
+        rows.append((s.name, b + 1, t))
+    with open(os.path.join(folder, "batches.tsv"), "w") as fh:
+        fh.write("sample\tbatch\toutlier_type\n")
+        for r in rows:
+            fh.write("%s\t%d\t%s\n" % r)
+    return samples, covs
+
+
 # --------------------------------------------------------------- main ----
 
 def main():
@@ -475,6 +530,14 @@ def main():
     ap.add_argument("--offtarget-depth", type=float, default=0.05,
                     help="mean off-target depth (x); per-sample depth is U(0.6, 1.4) x this")
     ap.add_argument("--read-len", type=int, default=150, help="read length for off-target read counts")
+    ap.add_argument("--batches", type=int, default=1,
+                    help="germline cohort only: number of batches with their own per-target efficiency "
+                         "profile (1 = no batch effect, cohort unchanged)")
+    ap.add_argument("--batch-sd", type=float, default=0.15,
+                    help="sd of the per-target log-efficiency shift of each batch")
+    ap.add_argument("--outliers", type=int, default=0,
+                    help="germline cohort only: extra low-quality samples (cycled types: noisy, mixed, "
+                         "lowdepth, noisy_strong, wavy), each made from one batch; written to batches.tsv")
     args = ap.parse_args()
 
     rng = np.random.default_rng(args.seed)
@@ -519,7 +582,10 @@ def main():
         d = os.path.join(args.out, "germline")
         os.makedirs(d, exist_ok=True)
         samples = [new_germline("GL%02d" % i, chroms, chrom_idx, rng) for i in range(1, args.n + 1)]
-        covs = [simulate_coverage(s, depth(), efficiency, rng) for s in samples]
+        if args.batches <= 1 and args.outliers == 0:
+            covs = [simulate_coverage(s, depth(), efficiency, rng) for s in samples]
+        else:
+            samples, covs = batched_germline(samples, chroms, chrom_idx, efficiency, depth, rng, args, d)
         write_cov(os.path.join(d, "normal.cov"), chroms, starts, ends, samples, covs)
         write_truth(d, chroms, starts, ends,
                     [(s.name, e) for s in samples for e in s.events],

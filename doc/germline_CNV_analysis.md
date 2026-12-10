@@ -28,6 +28,8 @@ We suggest the following step by step guide into CNVs detection in different use
 7. Dividing your large cohort into several clusters of similar samples for more accurate parameter estimation and speeding the tool up. You specify the minimum size of the cluster (we recommend to keep it in between 20 and 100):
 ` --minimumNumOfElemsInCluster 50`
 
+   Clusters are found with UMAP and HDBSCAN on the coverage profiles (a plot is written to `clusteringSolution.png`, clustering is skipped with `--noPlot`). No sample is left out: a sample that is not in a cluster of at least this size (an outlier, often a sample of lower quality) is attached to the cluster whose median coverage profile gives it the lowest residual noise, i.e. the cluster in which it will be normalised best. Such samples have `##was it outlier after clustering: TRUE` in their output header, and the log lists the residual noise against every cluster. The result is written to `clusterization_of_samples.tsv`, which can be edited and passed back with `--clusterProvided`.
+
 8. Speeding up the tool by using several cores. Samples are called in parallel, one process per sample, and the cohort-wide steps (normalisation, variance estimation, clustering) are spread over the workers. Results are identical to a sequential run; if parallel workers can not be started (e.g. on Windows), `ClinCNV` runs sequentially:
 `--numberOfThreads 4`
 
