@@ -59,7 +59,7 @@ for (i in 1:nrow(matrixOfMultipliers)) {
 
 multipliersSamples <- apply(matrixOfMultipliers, 2, median)
 sdsOfProbes <- apply(coverage.normalised.polymorph, 1, Qn)
-bandwidths <- parallelApply(coverage.normalised.polymorph, 1, bw.SJ)
+bandwidths <- parApply(cl=cl, coverage.normalised.polymorph, 1, bw.SJ)
 dataToTrain = data.frame(cbind(sdsOfProbes, bandwidths))
 newlm <- rlm(sdsOfProbes ~ bandwidths, data=dataToTrain)
 predictedVariances = predict(newlm, dataToTrain, interval="prediction", level=0.99)

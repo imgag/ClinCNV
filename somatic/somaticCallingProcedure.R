@@ -2,12 +2,10 @@
 somaticCalling <- function(matrixOfLogFold) {
   for (sam_no in 1:ncol(matrixOfLogFold)) {
     outputQCFailed = T
-    if (!is.null(cl)) {
-      if (!Rcpp_global) {
-        clusterExport(cl,c('maxSubArraySum', 'fillInPList', 'likelihoodOfSNV','return_likelik', 'vect_of_norm_likeliks', 'vect_of_t_likeliks'), envir=environment())
-      } else {
-        clusterExport(cl,c('fillInPList', 'likelihoodOfSNV','return_likelik', 'vect_of_norm_likeliks', 'vect_of_t_likeliks'), envir=environment())
-      }
+    if (!Rcpp_global) {
+      clusterExport(cl,c('maxSubArraySum', 'fillInPList', 'likelihoodOfSNV','return_likelik', 'vect_of_norm_likeliks', 'vect_of_t_likeliks'), envir=environment())
+    } else {
+      clusterExport(cl,c('fillInPList', 'likelihoodOfSNV','return_likelik', 'vect_of_norm_likeliks', 'vect_of_t_likeliks'), envir=environment())
     }
     sample_name <- colnames(matrixOfLogFold)[sam_no]
     overdispersionNormal = NULL
@@ -268,10 +266,23 @@ somaticCalling <- function(matrixOfLogFold) {
             }
             
             
-            # To avoid computationally expensive steps on the start of estimation, the match is done once per sample
-            if (!vectorsWithRegionCoordsFilled) {
-              # first bed region (+-50bp) that contains the SNV, 0 if there is none
-              closestBedRegions = findClosestBedRegions(bAlleleFreqsTumor, bedFileForCluster, 50)
+            if (length(closestBedRegions) == 0) closestBedRegions = rep(0, nrow(bAlleleFreqsTumor))
+            for (i in 1:nrow(bAlleleFreqsTumor)) {
+              # To avoid computationally expensive steps on the start of estimation
+              if (vectorsWithRegionCoordsFilled) {
+                closestBedRegion = closestBedRegions[i]
+              } else {
+                closestBedRegion <- which(bedFileForCluster[,1] == bAlleleFreqsTumor[i,1] & as.numeric(bedFileForCluster[,2]) - 50 <= as.numeric(bAlleleFreqsTumor[i,2])
+                                          & as.numeric(bedFileForCluster[,3]) + 50 >= as.numeric(bAlleleFreqsTumor[i,3]))
+                if (length(closestBedRegion) >= 1) {
+                  closestBedRegion = closestBedRegion[1]
+                  closestBedRegions[i] = closestBedRegion
+                } else {
+                  # if there is no matching position we put 0
+                  closestBedRegions[i] = 0
+                  closestBedRegion = 0
+                }
+              }
             }
             vectorsWithRegionCoordsFilled = T
             #bAlleleFreqsTumor = bAlleleFreqsTumor[which(closestBedRegions != 0),]
@@ -290,8 +301,19 @@ somaticCalling <- function(matrixOfLogFold) {
               pvaluesSmall = filter(pvalues < 0.01, rep(1 / 20, 20), sides = 2)
               pvaluesMed = runmed(pvalues, 5)
               
-              # A whole-genome PRESEGMENTATION used to be computed here (find_all_CNVs on all autosomes) to fill
-              # notAllowedChromosomesAutosomesCNVs, which nothing read. It took ~10% of the run time and was removed.
+              # PRESEGMENTATION
+              unique_local_cn_states = unique(local_cn_states)
+              matrix_of_likeliks_for_presegmentation <- form_matrix_of_likeliks_one_sample(1,  matrixOfLogFoldCorrectedSmall[which(!bedFileForCluster[,1] %in% c("chrX","chrY")),sam_no], localSds, log2(unique_local_cn_states/2))
+              presegmentation <- as.matrix(find_all_CNVs(minimum_length_of_CNV, threshold, price_per_tile, initial_state, matrix_of_likeliks_for_presegmentation, 1))
+              notAllowedChromosomesAutosomesCNVs = c()
+              if (nrow(presegmentation) > 0)
+                for (presegRow in 1:nrow(presegmentation)) {
+                  for (startToEnd in presegmentation[presegRow,2]:presegmentation[presegRow,2]) {
+                    bedRow = bedFileForCluster[startToEnd,]
+                    whichAreInside = which(bAlleleFreqsTumor[,1] == bedRow[,1] & as.numeric(bAlleleFreqsTumor[,2]) >= as.numeric(bedRow[,2]) & as.numeric(bAlleleFreqsTumor[,3]) <= as.numeric(bedRow[,3]))
+                    notAllowedChromosomesAutosomesCNVs = c(notAllowedChromosomesAutosomesCNVs, whichAreInside)
+                  }
+                }
               
               allowedChromosomesAutosomesOnlySNV = setdiff(allowedChromosomesAutosomesOnlySNV, which(pvaluesSmall > 0.05 | pvaluesMed < 0.05))
               
@@ -316,29 +338,33 @@ somaticCalling <- function(matrixOfLogFold) {
               whichPUsedForAllStates = whichPTouseNew(local_purities, local_majorBAF, local_minorBAF, multiplierOfSNVsDueToMapping, degreeOfRoughness)
               lengthOfPositions <- sapply(1:length(whichPUsedForAllStates), function(i) {length(whichPUsedForAllStates[[i]])})
               expectedBAFsUnique = sort(unique(unlist(whichPUsedForAllStates)))
-              # for every expected BAF, the states (in increasing order) that use it
-              stateOfEachExpectedBAF = rep(seq_along(whichPUsedForAllStates), lengthOfPositions)
-              positionOfEachExpectedBAF = match(unlist(whichPUsedForAllStates), expectedBAFsUnique)
-              whereThisBAFIsUsed <- lapply(seq_along(expectedBAFsUnique), function(BAF) {unique(stateOfEachExpectedBAF[positionOfEachExpectedBAF == BAF])})
-              # One row per SNV, one column per state; 0 for SNVs outside the bed file.
-              # All SNVs at once instead of one fillInPList call per SNV (same values, same order of additions).
-              matrixOfBAFLikeliks = matrix(0, nrow=nrow(bAlleleFreqsTumorToy), ncol=length(local_cn_states))
-              assignedPositions = which(closestBedRegionsToy != 0)
-              if (length(assignedPositions) > 0) {
-                overallDepth <- round(as.numeric(bAlleleFreqsTumorToy[assignedPositions,6]))
-                altAlleleDepth = round(as.numeric(bAlleleFreqsTumorToy[assignedPositions,5]) * overallDepth)
-                likeliksOfExpectedBAFs = fillInPListMatrix(altAlleleDepth, overallDepth, expectedBAFsUnique, overdispersionTumorToy[assignedPositions])
-                sumsOfLikeliks <- matrix(0, nrow=length(assignedPositions), ncol=length(local_cn_states))
-                for (j in 1:length(expectedBAFsUnique)) {
-                  statesBAFIsUsed = whereThisBAFIsUsed[[j]]
-                  sumsOfLikeliks[,statesBAFIsUsed] = sumsOfLikeliks[,statesBAFIsUsed] + likeliksOfExpectedBAFs[,j]
+              whereThisBAFIsUsed <- sapply(1:length(expectedBAFsUnique),function(x) NULL)
+              for (BAF in 1:length(expectedBAFsUnique)) {
+                for (state in 1:length(whichPUsedForAllStates)) {
+                  if (expectedBAFsUnique[BAF] %in% (whichPUsedForAllStates[[state]])) {
+                    whereThisBAFIsUsed[[BAF]] = c(whereThisBAFIsUsed[[BAF]], state)
+                  }
                 }
-                # Mixture with equal weights over the DISTINCT expected BAFs of a state: each distinct BAF is added once
-                # above, so divide by their number. Dividing by lengthOfPositions (which counts a repeated BAF twice, as in
-                # balanced states like 1/1) halved the likelihood of balanced states, i.e. penalised normal by 2*log(2)
-                # per SNV and favoured subclonal LOH.
-                numberOfDistinctBAFs <- sapply(whichPUsedForAllStates, function(expectedBAFs) {length(unique(expectedBAFs))})
-                matrixOfBAFLikeliks[assignedPositions,] = -2 * log(sumsOfLikeliks / rep(numberOfDistinctBAFs, each=length(assignedPositions)))
+              }
+              matrixOfBAFLikeliks = foreach (i = 1:nrow(bAlleleFreqsTumorToy), .combine='rbind') %dopar% {
+                altAlleleDepth <- as.numeric(bAlleleFreqsTumorToy[i,5])
+                overallDepth <- round(as.numeric(bAlleleFreqsTumorToy[i,6]))
+                altAlleleDepth = round(altAlleleDepth * overallDepth)
+                overdispersionValue = overdispersionTumorToy[i]
+                
+                if (closestBedRegionsToy[i] != 0) {
+                  numberOfAssignedPositions = numberOfAssignedPositions + 1
+                  pList = fillInPList(altAlleleDepth, overallDepth,  expectedBAFsUnique, overdispersionValue)
+                  vecOfLikeliks <- rep(0, length(local_cn_states))
+                  for (j in 1:length(expectedBAFsUnique)) {
+                    statesBAFIsUsed = whereThisBAFIsUsed[[j]]
+                    likelihood = pList[[as.character(expectedBAFsUnique[j])]]
+                    vecOfLikeliks[statesBAFIsUsed] = vecOfLikeliks[statesBAFIsUsed] + likelihood
+                  }
+                  -2 * log(vecOfLikeliks / lengthOfPositions)
+                } else {
+                  return(rep(0, length(local_cn_states)))
+                }
               }
               #for (i in 1:nrow(bAlleleFreqsTumorToy)) {
               #  closestBedRegion = closestBedRegionsToy[i]
@@ -409,10 +435,8 @@ somaticCalling <- function(matrixOfLogFold) {
           
           whichAreFromChr = which(bedFileForCluster[,1] == chrom)
           if (genderOfSamples[germline_sample_no]== "M" & chrom %in% c("chrX", "chrY")) {
-            # male chrX/chrY: one copy in normal cells; with --WGD two copies in tumor cells are the default
-            expectedMaleXY = log2(((1 - local_purities) + local_purities * local_copy_numbers_used_major) / ifelse(rep(opt$WGD, length(local_purities)), 1 + local_purities, 1))
-            chrMatrixOfLikeliksOn = form_matrix_of_likeliks_one_sample(1,  matrixOfLogFoldCorrectedSmall[whichAreFromChr,sam_no], localSds[whichAreFromChr], expectedMaleXY)
-            if (sampleInOfftarget) chrMatrixOfLikeliksOff = form_matrix_of_likeliks_one_sample(1, matrixOfLogFoldOffCorrectedExtraSmallValues[which(bedFileForClusterOff[,1] == chrom),sam_no_off], localSdsOff[which(bedFileForClusterOff[,1] == chrom)], expectedMaleXY)
+            chrMatrixOfLikeliksOn = form_matrix_of_likeliks_one_sample(1,  matrixOfLogFoldCorrectedSmall[whichAreFromChr,sam_no], localSds[whichAreFromChr], log2((1 - local_purities) + local_purities * local_copy_numbers_used_major))
+            if (sampleInOfftarget) chrMatrixOfLikeliksOff = form_matrix_of_likeliks_one_sample(1, matrixOfLogFoldOffCorrectedExtraSmallValues[which(bedFileForClusterOff[,1] == chrom),sam_no_off], localSdsOff[which(bedFileForClusterOff[,1] == chrom)], log2((1 - local_purities) + local_purities * local_copy_numbers_used_major))
           } else {
             chrMatrixOfLikeliksOn = form_matrix_of_likeliks_one_sample(1,  matrixOfLogFoldCorrectedSmall[whichAreFromChr,sam_no], localSds[whichAreFromChr], log2(local_cn_states/2))
             if (sampleInOfftarget) chrMatrixOfLikeliksOff = form_matrix_of_likeliks_one_sample(1, matrixOfLogFoldOffCorrectedExtraSmallValues[which(bedFileForClusterOff[,1] == chrom),sam_no_off], localSdsOff[which(bedFileForClusterOff[,1] == chrom)], log2(local_cn_states/2))
@@ -421,16 +445,11 @@ somaticCalling <- function(matrixOfLogFold) {
             if (!is.null(matrixOfBAFLikeliks) & nrow(chrMatrixOfLikeliksOn) > 0) {
               closestBedRegionsToyChr = closestBedRegionsToy[which(bAlleleFreqsTumorToy[,1] == chrom)]
               matrixOfBAFsFromChr = matrixOfBAFLikeliks[which(bAlleleFreqsTumorToy[,1] == chrom),,drop=F]
-              closestBedRegionsToyChrMapped = match(closestBedRegionsToyChr, whichAreFromChr)
-              # Several SNVs can fall into one region: add them one by one in their original order,
-              # each round taking the next not yet added SNV of every region
-              snvsToAdd = which(!is.na(closestBedRegionsToyChrMapped))
-              while (length(snvsToAdd) > 0) {
-                firstOfRegion = !duplicated(closestBedRegionsToyChrMapped[snvsToAdd])
-                snvsNow = snvsToAdd[firstOfRegion]
-                rowsNow = closestBedRegionsToyChrMapped[snvsNow]
-                chrMatrixOfLikeliksOn[rowsNow,] = chrMatrixOfLikeliksOn[rowsNow,,drop=F] + matrixOfBAFsFromChr[snvsNow,,drop=F]
-                snvsToAdd = snvsToAdd[!firstOfRegion]
+              closestBedRegionsToyChrMapped = sapply(1:length(closestBedRegionsToyChr), function(i) {which(whichAreFromChr == closestBedRegionsToyChr[i])})
+              for (mappedPosBaf in 1:length(closestBedRegionsToyChrMapped)) {
+                if (length(closestBedRegionsToyChrMapped[[mappedPosBaf]]) > 0) {
+                  chrMatrixOfLikeliksOn[closestBedRegionsToyChrMapped[[mappedPosBaf]],] = chrMatrixOfLikeliksOn[closestBedRegionsToyChrMapped[[mappedPosBaf]],] + matrixOfBAFsFromChr[mappedPosBaf,]
+                }
               }
             }
           
@@ -439,22 +458,17 @@ somaticCalling <- function(matrixOfLogFold) {
           resultBedForOrdering <- matrix(0, ncol=ncol(bedFileForCluster), nrow=0)
           if (!is.null(nrow(chrMatrixOfLikeliksOn)))
             if (nrow(chrMatrixOfLikeliksOn) > 0) {
-              # rbind to an empty matrix would only copy chrMatrixOfLikeliksOn
-              resultMatrixOfLikelihoods = chrMatrixOfLikeliksOn
+              resultMatrixOfLikelihoods = rbind(resultMatrixOfLikelihoods, chrMatrixOfLikeliksOn)
               resultBedForOrdering = rbind(resultBedForOrdering, bedFileForCluster[which(bedFileForCluster[,1] == chrom),])
             }
           if (sampleInOfftarget) {
-            if (!is.null(nrow(chrMatrixOfLikeliksOff)) && nrow(chrMatrixOfLikeliksOff) > 0) {
+            if (nrow(chrMatrixOfLikeliksOff) > 0) {
               resultMatrixOfLikelihoods = rbind(resultMatrixOfLikelihoods, chrMatrixOfLikeliksOff)
               resultBedForOrdering = rbind(resultBedForOrdering, bedFileForClusterOff[which(bedFileForClusterOff[,1] == chrom),])
             }
           }
-          orderOfRegions = order(resultBedForOrdering[,1], resultBedForOrdering[,2])
-          # skip the copies when the regions are already sorted (always so without off-target)
-          if (nrow(resultBedForOrdering) <= 1 | !identical(orderOfRegions, seq_len(nrow(resultBedForOrdering)))) {
-            resultMatrixOfLikelihoods = resultMatrixOfLikelihoods[orderOfRegions,]
-            resultBedForOrdering = resultBedForOrdering[orderOfRegions,]
-          }
+          resultMatrixOfLikelihoods = resultMatrixOfLikelihoods[order(resultBedForOrdering[,1], resultBedForOrdering[,2]),]
+          resultBedForOrdering = resultBedForOrdering[order(resultBedForOrdering[,1], resultBedForOrdering[,2]),]
           
           
           
@@ -519,7 +533,7 @@ somaticCalling <- function(matrixOfLogFold) {
             if (length(toyLogFoldChange) > opt$lengthS) {
               arrayOfMediansOfToyLogFold = runmed(toyLogFoldChange, round(opt$lengthS))
               if (!finalIteration) {
-                diffsFromCoverage <- minimalAbsoluteDistances(log2(local_cn_states / local_cn_states[initial_state]), arrayOfMediansOfToyLogFold)
+                diffsFromCoverage <- sapply(1:length(local_cn_states), function(i) {min(abs(log2(local_cn_states[i] / local_cn_states[initial_state]) - (arrayOfMediansOfToyLogFold)))})
                 blocked_states = c(setdiff(c(1,2), initial_state),
                                    which(diffsFromCoverage > log2(1.05)))
               } else {
@@ -545,16 +559,11 @@ somaticCalling <- function(matrixOfLogFold) {
             
             
             # BLOCK WITH PENALTIES
-            # penalties start above one extra copy of the default state (3 copies, with --WGD 5)
-            copy_numbers_for_penalties = (2 * wgdBaseline + 1) - (local_copy_numbers_used_major + local_copy_numbers_used_minor)
+            copy_numbers_for_penalties = 3 - (local_copy_numbers_used_major + local_copy_numbers_used_minor)
             copy_numbers_for_penalties[which(copy_numbers_for_penalties > 0)] = 0
             penalties = penaltyForHigherCN * abs(copy_numbers_for_penalties)
-            # prior against states that need two independent events (e.g. 3/2), also used in the clone search below
-            penalties = penalties + opt$penaltyUnusualCN * unusualCopyNumberStates(local_copy_numbers_used_major, local_copy_numbers_used_minor, wgdBaseline)
-            priorPenaltiesOfStates = penalties
 
-            # same as sweep(toyMatrixOfLikeliks, 2, ..., FUN="+")
-            toyMatrixOfLikeliks = toyMatrixOfLikeliks + rep(abs(copy_numbers_for_penalties) * penaltyForHigherCNoneTile, each=nrow(toyMatrixOfLikeliks))
+            toyMatrixOfLikeliks = sweep(toyMatrixOfLikeliks, 2, abs(copy_numbers_for_penalties) * penaltyForHigherCNoneTile, FUN="+")
             #if (length(blocked_states) > 0) toyMatrixOfLikeliks[,blocked_states] = toyMatrixOfLikeliks[,blocked_states] + 10
             whichAreUnrealistic <- which((local_majorBAF == 0 & local_purities < 0.6) | local_purities_second > 10**-4)
             penalties[whichAreUnrealistic] = penalties[whichAreUnrealistic] + 20
@@ -594,8 +603,8 @@ somaticCalling <- function(matrixOfLogFold) {
                     endOfCNV <- found_CNVs[q,3]
                     if (endOfCNV - startOfCNV > 3) { 
                       
-                      likeliksFoundCNVsVsPurities[q, (snd - 1) * length(uniqueLocalPurities) + m] = min(apply(toyMatrixOfLikeliks[(startOfCNV + 1):(endOfCNV - 1),which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd),drop=F], 2, sum)
-                                                                              + priorPenaltiesOfStates[which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd)])
+                      likeliksFoundCNVsVsPurities[q, (snd - 1) * m + m] = min(apply(toyMatrixOfLikeliks[(startOfCNV + 1):(endOfCNV - 1),which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd),drop=F], 2, sum)
+                                                                              + penaltyForHigherCN * abs(copy_numbers_for_penalties[which(local_purities == localPurityCurrent & local_purities_second == localPurityCurrentSnd)]))
                     }
                   }
                 }
@@ -615,11 +624,8 @@ somaticCalling <- function(matrixOfLogFold) {
                 } else {
                   reverseFunctionUsedToTransform = function(x, chroms) {return(2 ** (x + 1))}
                 }
-                # --WGD: IGV tracks show the average copy number over all cells (CN_change of the output)
-                igvScale = ifelse(opt$WGD, 1 + max(c(0, local_purities)), 1)
-                reverseFunctionForIGV = function(x, chroms) {return(igvScale * reverseFunctionUsedToTransform(x, chroms))}
                 outputSegmentsAndDotsFromListOfCNVs(toyBedFile, found_CNVs, start, end, outputFileNameCNVs, 
-                                                    outputFileNameDots, sample_name, toyLogFoldChange, reverseFunctionForIGV, local_cn_states * igvScale, toySds, outputQCFailed)
+                                                    outputFileNameDots, sample_name, toyLogFoldChange, reverseFunctionUsedToTransform, local_cn_states, toySds, outputQCFailed)
               }
               outputQCFailed = F
               if(opt$debug) {
@@ -644,7 +650,7 @@ somaticCalling <- function(matrixOfLogFold) {
               cnvsToWriteOut <- plotFoundCNVsNew(sam_no, found_CNVs, toyLogFoldChange, toyBedFile, output_of_plots, chrom, 
                                                  local_cn_states, local_copy_numbers_used_major, local_copy_numbers_used_minor, local_purities, 
                                                  local_copy_numbers_used_major_second, local_copy_numbers_used_minor_second, local_purities_second,
-                                                 toySizesOfPointsFromLocalSds, plottingOfPNGs, medianLikelihoods, max(c(0, local_purities)))
+                                                 toySizesOfPointsFromLocalSds, plottingOfPNGs, medianLikelihoods)
               if (found_CNVs[1,1] != -1000) {
                 found_CNVs_total = rbind(found_CNVs_total, cnvsToWriteOut)
               }
@@ -688,8 +694,8 @@ somaticCalling <- function(matrixOfLogFold) {
               print(found_CNVs_total[which((as.numeric(found_CNVs_total[,4]) == 0 & as.numeric(found_CNVs_total[,9]) < 10 & as.numeric(found_CNVs_total[,6]) > 0.5)),,drop=F])
               found_CNVs_total = found_CNVs_total[which(!(as.numeric(found_CNVs_total[,4]) == 0 & as.numeric(found_CNVs_total[,9]) < 10 & as.numeric(found_CNVs_total[,6]) > 0.5)),,drop=F]
             }
-            makeBarplot(allPotentialPurities, found_CNVs_total, sample_name, max(c(0, local_purities)))
-            plotChromosomalLevelInstabs(found_CNVs_total, left_borders, right_borders, ends_of_chroms, genderOfSamples[germline_sample_no], sample_name, max(c(0, local_purities)))
+            makeBarplot(allPotentialPurities, found_CNVs_total, sample_name)
+            plotChromosomalLevelInstabs(found_CNVs_total, left_borders, right_borders, ends_of_chroms, genderOfSamples[germline_sample_no], sample_name)
           }
           
           break}
@@ -730,54 +736,33 @@ somaticCalling <- function(matrixOfLogFold) {
           #hundredPercentPurity = which(uniqueLocalPurities == 1)
           resultBestCombination = 0
           minResult = 10**100
-          # purity 0 is not in uniqueLocalPurities, so a single tumor clone (m = 1) must be allowed
-          for (m in 1:maxNumOfClones) {
+          for (m in 2:maxNumOfClones) {
             print(paste("Investigating combinations of", m, "clones"))
             combinationsOfPurities <- combn(localPurityStates, m)
             #indicesOfPuritiesWithMax = apply(combinationsOfPurities, 2, function(x) {sum(which(x == hundredPercentPurity))})
             #combinationsOfPurities = combinationsOfPurities[,which(indicesOfPuritiesWithMax > 0),drop=F]
             
-            # Score of a combination: clone penalty + sum over CNAs of the best likelihood among the columns
-            # of its purities (plus the second-event columns whose second purity is one of them).
-            # Computed for a block of combinations at once, adding the CNAs in the same order as before;
-            # the first combination with the strictly smallest score wins, as in the former loop.
-            numberOfCombinations = ncol(combinationsOfPurities)
-            blockSize = 100000
-            for (blockStart in seq(1, numberOfCombinations, by=blockSize)) {
-              combinationsInBlock = blockStart:min(numberOfCombinations, blockStart + blockSize - 1)
-              combinationsBlock = combinationsOfPurities[,combinationsInBlock,drop=F]
-              puritiesOfCombinations = matrix(uniqueLocalPurities[combinationsBlock], nrow=m)
-              blocksOfColumnsUsed = list()
-              for (sndPurity in 1:length(uniqueLocalPuritiesSecond)) {
-                if (sndPurity == 1) {
-                  combinationsUsingBlock = rep(T, length(combinationsInBlock))
-                } else {
-                  combinationsUsingBlock = colSums(puritiesOfCombinations == uniqueLocalPuritiesSecond[sndPurity]) > 0
+            bestCombination = 1
+            
+            for (q in 1:ncol(combinationsOfPurities)) {
+              minResultForCombination = as.numeric(opt$clonePenalty) * m
+              positionsWithSpecifiedPurities = combinationsOfPurities[,q]
+              if (length(intersect(
+                uniqueLocalPurities[combinationsOfPurities[,q]], uniqueLocalPuritiesSecond)) > 0) {
+                whichToIncludeFromSecond <- which(uniqueLocalPuritiesSecond %in% uniqueLocalPurities[combinationsOfPurities[,q]])
+                for (sndPurity in whichToIncludeFromSecond) {
+                  positionsWithSpecifiedPurities = c(positionsWithSpecifiedPurities, (sndPurity - 1) * combinationsOfPurities[,q] + combinationsOfPurities[,q])
                 }
-                if (any(combinationsUsingBlock)) {
-                  blocksOfColumnsUsed[[length(blocksOfColumnsUsed) + 1]] = list(offset=(sndPurity - 1) * length(uniqueLocalPurities), used=combinationsUsingBlock)
-                }
+                positionsWithSpecifiedPurities = unique(positionsWithSpecifiedPurities)
               }
-              resultsForCombinations = rep(as.numeric(opt$clonePenalty) * m, length(combinationsInBlock))
               for (r in 1:nrow(likeliksFoundCNVsVsPuritiesGlobal)) {
-                likeliksOfCNA = likeliksFoundCNVsVsPuritiesGlobal[r,]
-                minimumsOfCNA = rep(Inf, length(combinationsInBlock))
-                for (blockOfColumns in blocksOfColumnsUsed) {
-                  for (clone in 1:m) {
-                    valuesOfClone = likeliksOfCNA[blockOfColumns$offset + combinationsBlock[clone,]]
-                    valuesOfClone[!blockOfColumns$used] = Inf
-                    minimumsOfCNA = pmin(minimumsOfCNA, valuesOfClone)
-                  }
-                }
-                resultsForCombinations = resultsForCombinations + minimumsOfCNA
+                minResultForCombination = minResultForCombination + min(
+                  likeliksFoundCNVsVsPuritiesGlobal[r,positionsWithSpecifiedPurities])
               }
-              # the main (largest) clone has to reach --minimumPurity: other combinations are skipped
-              mainCloneTooSmall = apply(puritiesOfCombinations, 2, max) < opt$minimumPurity / 100 - 10**-6
-              resultsForCombinations[mainCloneTooSmall] = Inf
-              bestCombination = which.min(resultsForCombinations)
-              if (minResult > resultsForCombinations[bestCombination]) {
-                resultBestCombination = combinationsBlock[,bestCombination]
-                minResult = resultsForCombinations[bestCombination]
+              if (minResult > minResultForCombination) {
+                bestCombination = q
+                resultBestCombination = combinationsOfPurities[,bestCombination]
+                minResult = minResultForCombination
               }
             }
           }
@@ -814,13 +799,11 @@ somaticCalling <- function(matrixOfLogFold) {
       snvUpperAndBottom = matrix(NA, nrow=nrow(found_CNVs_total), ncol=2)
       overallPvalues = matrix(NA, nrow=nrow(found_CNVs_total), ncol=1)
       QC_value = "NA"
-      # --WGD: the main clone purity; coverage of the 2/2 default state is (2 + 2 P) / 2 of a diploid genome
-      wgdMainPurity = ifelse(opt$WGD, max(c(0, local_purities)), 0)
       if (nrow(found_CNVs_total) > 0){
         for (i in 1:nrow(found_CNVs_total)) {
-          defaultCN = 2 * (1 + wgdMainPurity)
+          defaultCN = 2
           if (found_CNVs_total[i,1] %in% c("chrX", "chrY") & genderOfSamples[germline_sample_no] == "M") {
-            defaultCN = 1 * (1 + wgdMainPurity)
+            defaultCN = 1
           }
           pvalsSeparateTests = c(NA, NA, NA)
           onTargetCoords <- which(bedFileForCluster[,1] == found_CNVs_total[i,1] & as.numeric(bedFileForCluster[,2]) >= as.numeric(found_CNVs_total[i,2]) & as.numeric(bedFileForCluster[,3]) <= as.numeric(found_CNVs_total[i,3]))
@@ -914,15 +897,6 @@ somaticCalling <- function(matrixOfLogFold) {
         tumor_cn_change = as.numeric(found_CNVs_total[,4]) + as.numeric(found_CNVs_total[,5])
         tumor_cn_state = round(as.numeric(found_CNVs_total[,7]), 2)
         states_for_report = sapply(1:nrow(found_CNVs_total), function(i) {if (tumor_cn_state[i] == 2) return("LOH"); if (tumor_cn_state[i] > 2) return("AMP"); if (tumor_cn_state[i] < 2) return("DEL")})
-        if (opt$WGD) {
-          # copy-neutral states of a tetraploid tumor: 4/0 is LOH, 3/1 an allelic imbalance
-          neutralImbalanced = which(tumor_cn_state == 2 & as.numeric(found_CNVs_total[,5]) > 0)
-          states_for_report[neutralImbalanced] = "IMBALANCE"
-          # clonalities as cell fractions, CN_change as the average copy number over all cells (as without --WGD)
-          found_CNVs_total[,7] = round(as.numeric(found_CNVs_total[,7]) * (1 + wgdMainPurity), 3)
-          found_CNVs_total[,6] = round(wgdCellFraction(as.numeric(found_CNVs_total[,6]), wgdMainPurity), 3)
-          found_CNVs_total[,13] = round(wgdCellFraction(as.numeric(found_CNVs_total[,13]), wgdMainPurity), 3)
-        }
         colnamesForFutureMatrix = c(colnamesForFutureMatrix[1:3], "tumor_CN_change", "state", colnamesForFutureMatrix[4:length(colnamesForFutureMatrix)])
         found_CNVs_total = cbind(found_CNVs_total[,1:3,drop=F], tumor_cn_change, states_for_report, found_CNVs_total[,4:ncol(found_CNVs_total),drop=F],
                                  matrix(CIsOnTarget[,3:2,drop=F], ncol=2), matrix(CIsOnTargetOff[,3:2,drop=F], ncol=2), snvUpperAndBottom, BAFsignature[,3,drop=F], format(round(overallPvalues,5), scientific = F))
@@ -937,25 +911,8 @@ somaticCalling <- function(matrixOfLogFold) {
       fileToOut <- paste0(folder_name, sample_name, paste0("/CNAs_", sample_name, ".txt"))
       fileConn<-file(fileToOut)
       ploidyEst = round(2 + (2 * 2 ** median(matrixOfLogFold[which(!bedFileForCluster[,1] %in% c("chrX", "chrY")),sam_no]) - 2) / ifelse(max(local_purities) == 0, 1, max(local_purities)), 4)
-      reportedClonalities = unique(local_purities)
-      if (opt$WGD) {
-        ploidyEst = round(2 + (2 * (1 + wgdMainPurity) * 2 ** median(matrixOfLogFold[which(!bedFileForCluster[,1] %in% c("chrX", "chrY")),sam_no]) - 2) / ifelse(wgdMainPurity == 0, 1, wgdMainPurity), 4)
-        reportedClonalities = wgdCellFraction(reportedClonalities, wgdMainPurity)
-      }
       estimatedFDR = ifelse(QC_value == "NA", "NA", round(QC_value, 5))
-      # whole genome duplication evidence (somatic SNVs are read only here, they are never used for calling)
-      tumorNameForSNVs = strsplit(sample_name, split="-")[[1]][1]
-      callsForWGD = NULL
-      if (nrow(found_CNVs_total) > 0) {
-        callsForWGD = data.frame(chr=found_CNVs_total[,1], start=as.numeric(found_CNVs_total[,2]), end=as.numeric(found_CNVs_total[,3]),
-                                 major=as.numeric(found_CNVs_total[,"major_CN_allele"]), minor=as.numeric(found_CNVs_total[,"minor_CN_allele"]),
-                                 clonality=as.numeric(found_CNVs_total[,"tumor_clonality"]), stringsAsFactors=F)
-      }
-      wgdLine = tryCatch(wgdEvidenceLine(readSomaticSNVs(opt$bafFolder, tumorNameForSNVs), callsForWGD, reportedClonalities[reportedClonalities > 0],
-                                         bedFileForCluster, opt$WGD, paste0(tumorNameForSNVs, "_somatic.tsv")),
-                         error=function(e) paste("##WGD evidence: NA (error:", conditionMessage(e), ")"))
-      print(wgdLine)
-      writeLines(c(paste0("##ANALYSISTYPE=CLINCNV_TUMOR_NORMAL_PAIR"), paste0( "##", clincnvVersion), paste0("##Analysis finished on: ", Sys.time()),  paste0("##estimated fdr: ", estimatedFDR), paste0("##gender of sample: ", genderOfSamples[germline_sample_no]), paste0("##ploidy: ", ploidyEst), paste0("##clonality by BAF (if != 1): ", paste(round(reportedClonalities, digits=3), collapse=";"), collapse = " "), wgdLine, somaticDenoiseLine), fileConn)     
+      writeLines(c(paste0("##ANALYSISTYPE=CLINCNV_TUMOR_NORMAL_PAIR"), paste0( "##", clincnvVersion), paste0("##Analysis finished on: ", Sys.time()),  paste0("##estimated fdr: ", estimatedFDR), paste0("##gender of sample: ", genderOfSamples[germline_sample_no]), paste0("##ploidy: ", ploidyEst), paste0("##clonality by BAF (if != 1): ", paste(round(unique(local_purities), digits=3), collapse=";"), collapse = " ")), fileConn)     
       close(fileConn)
       
       if(opt$debug) {
