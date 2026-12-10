@@ -1,36 +1,41 @@
 ## Findings
 
-Run on 2026-12-09. **Current version**: master after PR #9 plus this change, with the defaults `--clonePenalty 100`, `--penaltyHigherCopy 1`, `--penaltyHigherCopyOneSegment 0.003`, `--minimumPurity 20`, `--minimumClone 0.15`, `--clonalityForChecking 0.3`. **Earliest version**: commit `27cb0dd`, the code as it was when this repository was created, before any of the changes below, run with its own defaults. To run at all on R 4.x it needed two crash fixes that change nothing else (`if()` on a vector, an error since R 4.2: `bafSegmentation.R` as in `79e8381`, and `identical(allowedChroms, "")` in `lengthBasedNormalization`). Data: `simulate_cohorts.py --cohorts tumor_normal --n 40 --targets 60000 --max-clones 3 --seed 2` (on-target and BAF only, the same files for both versions).
+Rerun on 2026-12-10. **Current version**: master after PR #24 (`9f70ba8`), with the defaults `--clonePenalty 100`, `--penaltyHigherCopy 1`, `--penaltyHigherCopyOneSegment 0.003`, `--penaltyUnusualCN 100`, `--minimumPurity 20`, `--minimumClone 0.15`, `--clonalityForChecking 0.3`, no `--denoise`. The tables of the tuning sections below were measured on the way there (each says with which version); the summary above and the "What changed" table are from the rerun. **Earliest version**: commit `27cb0dd`, the code as it was when this repository was created, before any of the changes below, run with its own defaults. To run at all on R 4.x it needed two crash fixes that change nothing else (`if()` on a vector, an error since R 4.2: `bafSegmentation.R` as in `79e8381`, and `identical(allowedChroms, "")` in `lengthBasedNormalization`). Data: `simulate_cohorts.py --cohorts tumor_normal --n 40 --targets 60000 --max-clones 3 --seed 2` (on-target and BAF only, the same files for both versions).
 
 ### What changed since the earliest version
 
 | | earliest | current |
 |---|---|---|
-| target precision | 0.835 | 0.993 |
-| copy number correct among found CNAs | 93.1% | 95.5% |
-| balanced gains (2/2) with the right copy number | 83 / 112 | 102 / 112 |
-| purity MAE / max error | 0.042 / 0.471 | 0.009 / 0.032 |
-| per-CNA clonality MAE | 0.035 | 0.020 |
+| target precision | 0.835 | 0.991 |
+| copy number correct among found CNAs | 93.1% | 97.3% |
+| balanced gains (2/2) with the right copy number | 83 / 112 | 108 / 112 |
+| purity MAE / max error | 0.042 / 0.471 | 0.008 / 0.032 |
+| per-CNA clonality MAE | 0.035 | 0.014 |
 | single-clone tumors reported with one clone | 0 / 18 | 18 / 18 |
-| samples with the right clone structure | 10 / 40 | 31 / 40 |
+| samples with the right clone structure | 10 / 40 | 32 / 40 |
 | calling time per pair (this container) | ~12 min | ~16 s |
 
 - The earliest version always reports at least two clones: every one of the 18 single-clone tumors gets a spurious second clone, usually 0.025 above the real one (e.g. 0.725 and 0.7), sometimes far away (TN19: 0.975 next to the true 0.5, which is where the 0.471 purity error comes from). Fixed in PR #5 (single clone allowed, minimum purity and minimum clone size).
-- Precision 0.835 -> 0.993 comes mostly from the halved BAF likelihood of balanced states (PR #8), which made the earliest version call false whole-arm LOH and allelic imbalance at low clonality; the fixes of PR #5 (purity column indices, clone search) add the rest.
-- The clonal-structure penalties were retuned in PR #9 (below).
+- Precision 0.835 -> 0.991 comes mostly from the halved BAF likelihood of balanced states (PR #8), which made the earliest version call false whole-arm LOH and allelic imbalance at low clonality; the fixes of PR #5 (purity column indices, clone search) add the rest.
+- The clonal-structure penalties were retuned in PR #9 and `--penaltyUnusualCN` was added in PR #17 (below); copy numbers improved mostly through the latter.
+- PR #24 fixed the choice of baseline arms (`determineAllowedChroms`): with 6 or more BAF-clean arms the BAF filter was dropped and very aneuploid tumors could get a loss as baseline. On this cohort it raises sensitivity 0.976 -> 0.983 and CN correct 96.3% -> 97.3% with the same 32 clone structures (details in [baseline_arms.md](baseline_arms.md)).
 - The time is the calling step only (data preparation is ~1 min for both). The earliest version ran with 6-7 processes at once and the current one with 3, so this is not a controlled timing, but the ~10x somatic speedup of PR #7 is the main reason.
 
-A true clone counts as found within 0.05 of an inferred clonality; since this run the clone structure also has to have the right number of clones, otherwise the earliest version's duplicate clones (0.725 next to 0.7) counted as right. For the current version the number is the same either way (31).
+A true clone counts as found within 0.05 of an inferred clonality; since this run the clone structure also has to have the right number of clones, otherwise the earliest version's duplicate clones (0.725 next to 0.7) counted as right. For the current version the number is the same either way.
 
 ### Tumor-only vs. tumor-normal
 
-Same 40 tumors, current version, `--onlyTumor` with the 40 normals as the background (input: `normal.cov` and `tumor.cov` pasted side by side, tumor BAF files only; one process, ~8 min). Tumor-only is as good as or better than tumor-normal on every metric except per-CNA clonality (MAE 0.031 vs. 0.020): 33 vs. 31 samples with the right clone structure, 67 vs. 63 true clones found, TN24's 0.23 subclone found (sensitivity 0.72 -> 0.99), and TN13's spurious 0.15 clone gone. Don't read this as tumor-only being the better mode on real data: the simulation has no pair-specific artefacts (batch, GC or library effects shared by a tumor and its normal) that a matched normal cancels, so here a single matched normal only adds its own Poisson noise, while tumor-only compares against the median of 40 normals. Also, the tumor's own normal is in the background, and targets in germline CNVs are left out of the tumor-only counts. What the comparison does show is that tumor-only mode works end to end on these tumors and recovers the clone structure as well as tumor-normal.
+Same 40 tumors, current version, `--onlyTumor` with the 40 normals as the background (input: `normal.cov` and `tumor.cov` pasted side by side, tumor BAF files only; one process, ~8 min). Tumor-only is about as good as tumor-normal: target precision 0.996 vs. 0.991, 33 vs. 32 samples with the right clone structure, 67 vs. 65 true clones found, but per-CNA clonality is less exact (MAE 0.031 vs. 0.014) and CN correct slightly lower (96.8% vs. 97.3%). Don't read this as tumor-only being the better mode on real data: the simulation has no pair-specific artefacts (batch, GC or library effects shared by a tumor and its normal) that a matched normal cancels, so here a single matched normal only adds its own Poisson noise, while tumor-only compares against the median of 40 normals. Also, the tumor's own normal is in the background, and targets in germline CNVs are left out of the tumor-only counts. What the comparison does show is that tumor-only mode works end to end on these tumors and recovers the clone structure as well as tumor-normal.
 
-The background does not have to be normals. The same 40 tumors run with only themselves as the background (`--normal tumor.cov`, no normals at all) give practically the same result as with the normal background: target precision 0.996 in both, CN correct 96.6% vs. 96.7%, purity MAE 0.008 vs. 0.006, true clones found 68 vs. 67, right clone structure 34 vs. 33 of 40. In this simulation the CNAs are placed at random, so no region is altered in more than a few tumors and the per-region medians stay at the diploid level; with recurrent, frequent CNAs (the same arm gained in a large part of the cohort) a tumor background would shift there, which this benchmark does not test.
+The background does not have to be normals. The same 40 tumors run with only themselves as the background (`--normal tumor.cov`, no normals at all) give practically the same result as with the normal background: target precision 0.996 in both, CN correct 96.7% vs. 96.8%, purity MAE 0.008 vs. 0.006, true clones found 68 vs. 67, right clone structure 34 vs. 33 of 40. In this simulation the CNAs are placed at random, so no region is altered in more than a few tumors and the per-region medians stay at the diploid level; with recurrent, frequent CNAs (the same arm gained in a large part of the cohort) a tumor background would shift there, which this benchmark does not test.
+
+### Systematic noise (`--denoise`)
+
+The tables above the findings: with simulated systematic noise, tumor-normal loses mostly short CNAs (target sensitivity 0.983 -> 0.924, focal CNAs found 84%) and `--denoise 1` brings it back to 0.975 (focal 99%) at the same precision; tumor-only goes 0.988 -> 0.960 -> 0.985. Clone structures are about the same (tumor-normal 32 / 30 / 31, tumor-only 33 in all runs), and copy numbers of the found CNAs are right slightly less often with denoising (96.7% -> 95.5% in tumor-normal), mostly n/1 against (n+1)/1 in a smaller clone. On noise-free data `--denoise` changes practically nothing. Genome-wide plots, the matrix-level check and cohorts with arm-level and recurrent CNAs: [systematic_noise_removal_performance.md](systematic_noise_removal_performance.md).
 
 ### Tuning of the clonal-structure penalties
 
-The clone choice depends only on the per-CNA likelihoods from the first pass plus `--clonePenalty`. That made it possible to sweep `--clonePenalty` offline for every run of a 3 x 3 grid of `--penaltyHigherCopy` (0.3, 1, 3) x `--penaltyHigherCopyOneSegment` (0.003, 0.01, 0.03). Samples with the right clone structure, out of 40:
+Measured with the version of PR #9 (before `--penaltyUnusualCN` and the baseline fix). The clone choice depends only on the per-CNA likelihoods from the first pass plus `--clonePenalty`. That made it possible to sweep `--clonePenalty` offline for every run of a 3 x 3 grid of `--penaltyHigherCopy` (0.3, 1, 3) x `--penaltyHigherCopyOneSegment` (0.003, 0.01, 0.03). Samples with the right clone structure, out of 40:
 
 | clonePenalty | 25 | 50 | 75 | 100 | 150 | 300 (old) |
 |---|---|---|---|---|---|---|
@@ -54,7 +59,7 @@ Full runs (40 pairs):
 
 ### The first-pass BAF QC (`--clonalityForChecking`)
 
-In the first pass, CNAs with clonality below `--clonalityForChecking` are removed unless their BAF deviation is significant. With the old default 0.4 that check removed 54 CNAs in the run with the old penalties, and 53 of them were real subclonal CNAs (true cell fractions 0.15-0.56). Balanced gains (2/2) show no BAF shift, so they are always removed below the threshold, and their clones then never enter the clone search. The default is now 0.3, a compromise for noisy real data, where this QC protects against noise-driven low-clonality calls. On this cohort 0.3 gives the same result as 0.4:
+Measured with the version of PR #10. In the first pass, CNAs with clonality below `--clonalityForChecking` are removed unless their BAF deviation is significant. With the old default 0.4 that check removed 54 CNAs in the run with the old penalties, and 53 of them were real subclonal CNAs (true cell fractions 0.15-0.56). Balanced gains (2/2) show no BAF shift, so they are always removed below the threshold, and their clones then never enter the clone search. The default is now 0.3, a compromise for noisy real data, where this QC protects against noise-driven low-clonality calls. On this cohort 0.3 gives the same result as 0.4:
 
 | `--clonalityForChecking` | 0.4 (old) | 0.3 (new default) | 0.25 | 0.15 |
 |---|---|---|---|---|
@@ -65,7 +70,7 @@ In the first pass, CNAs with clonality below `--clonalityForChecking` are remove
 
 ### Prior against unusual copy-number states (`--penaltyUnusualCN`)
 
-Run on 2026-12-10, same 40 pairs, all other defaults as above. Where a middle clone was merged (TN02, TN35), its CNAs were re-explained in the lower clone with higher copy numbers: 2/1 at 0.49 became 3/1 at 0.25, 3/1 at 0.52 became 5/1 at 0.25, 2/2 at 0.49 became 3/3 at 0.25. For n/1 and n/n this is exact: n/1 at cell fraction f and 2/1 at (n-1)f give the same coverage and the same BAF, so only the priors decide, and the old copy-number penalties cost a few units per CNA against `--clonePenalty` 100. The new penalty applies to states that need two independent events (both alleles changed, except 0/0, 2/0, 2/2), one penalty per CNA, in segmentation and in the clone search.
+Measured on 2026-12-10 with the version of PR #17 (before the baseline fix), same 40 pairs, all other defaults as above. Where a middle clone was merged (TN02, TN35), its CNAs were re-explained in the lower clone with higher copy numbers: 2/1 at 0.49 became 3/1 at 0.25, 3/1 at 0.52 became 5/1 at 0.25, 2/2 at 0.49 became 3/3 at 0.25. For n/1 and n/n this is exact: n/1 at cell fraction f and 2/1 at (n-1)f give the same coverage and the same BAF, so only the priors decide, and the old copy-number penalties cost a few units per CNA against `--clonePenalty` 100. The new penalty applies to states that need two independent events (both alleles changed, except 0/0, 2/0, 2/2), one penalty per CNA, in segmentation and in the clone search.
 
 | `--penaltyUnusualCN` | 0 (before) | 10 | 30 | 100 (new default) | 300 |
 |---|---|---|---|---|---|
@@ -83,7 +88,7 @@ Run on 2026-12-10, same 40 pairs, all other defaults as above. Where a middle cl
 
 ### Remaining errors
 
-Clones at 0.15-0.17 (TN01, TN16, TN21, TN39) sit at the `--minimumClone` edge and are mostly missed. A middle clone is still merged in TN02 (0.52; TN35's 0.49 is found since `--penaltyUnusualCN`), and TN03 (0.33) and TN24 (0.23) lose their subclone to the BAF QC. TN13 still gets one spurious 0.15 clone (a false LOH on chr17).
+The 8 tumors with a wrong clone structure in the rerun: clones at 0.15-0.17 (TN01, TN16, TN21, TN39) sit at the `--minimumClone` edge and are missed (TN39 loses its 0.26 clone too). A middle clone is still merged in TN02 (0.52), and TN03 (0.33) loses its subclone to the BAF QC. TN13 (0.15) and TN30 (0.2) get one spurious low clone each, with a few false calls (precision 0.87 and 0.91).
 
 ### Off-target coverage (separate cohort)
 

@@ -68,7 +68,7 @@ copy of the BAF folder per process, ClinCNV writes into it).
 
 ## Large CNAs and systematic noise in somatic cohorts
 
-For testing `--denoise` (see [benchmark/denoise.md](benchmark/denoise.md)):
+For testing `--denoise` (see [benchmark/systematic_noise_removal_performance.md](benchmark/systematic_noise_removal_performance.md)):
 
 * `--arm-cnas N`: N extra CNAs per tumor covering a whole arm (50%) or a whole chromosome (1/0, 2/1, 2/0, 2/2, 3/1; 30% of them in a random clone, the rest clonal).
 * `--recurrent-arms K`, `--recurrent-focal K`, `--recurrent-freq F`: K arm/chromosome CNAs (alternating 2/1 and 1/0) and K focal CNAs of 12 targets (alternating 7/1 and 0/0), each fixed for the cohort and carried by a tumor with probability F (clonal).
