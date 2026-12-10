@@ -258,7 +258,6 @@ gc_and_sample_size_normalise <- function(info, coverages, averageCoverage=T, all
   if (is.null(allowedChroms)) {
     allowedChromosomesAutosomesOnly = autosomes
     gc_normalisation_factors = foreach (i = 1:length(uniques_gcs), .combine="rbind", .export=c("EstimateModeSimple", "lehmanHodges")) %dopar% {
-      gc()
       curr_gc = uniques_gcs[i]
       vector_of_gc <- which(gcs == curr_gc)
       vector_of_gcs_in_allowed_chroms = intersect(vector_of_gc, allowedChromosomesAutosomesOnly)
@@ -680,9 +679,9 @@ cleanDatasetFromLowCoveredFiles <- function(normal, bedFile) {
   onSexChromosomes = bedFile[,1] %in% c("chrX", "chrY")
   medians = rep(0, nrow(normal))
   if (any(onSexChromosomes))
-    medians[onSexChromosomes] = parallelApply(normal[onSexChromosomes,,drop=F], 1, quantile, probs=0.9, names=FALSE)
+    medians[onSexChromosomes] = rowQuantiles(normal[onSexChromosomes,,drop=F], 0.9)
   if (any(!onSexChromosomes))
-    medians[!onSexChromosomes] = parallelApply(normal[!onSexChromosomes,,drop=F], 1, quantile, probs=0.5, names=FALSE)
+    medians[!onSexChromosomes] = rowQuantiles(normal[!onSexChromosomes,,drop=F], 0.5)
   minAllowedCoverage = 0
   rowsToRemove <- which(medians <= minAllowedCoverage)
   return(rowsToRemove)
@@ -825,9 +824,9 @@ correlationMatrixForPairedLikelik <- function(x, y, robust_std_x=NULL, robust_st
 
 
 findRegionsToFilerOutDueSystematicallyLowCoverage <- function(normal, tumor=NULL) {
-  quantilesOfRowsNorm <- parallelApply(normal, 1, quantile, probs=0.9, names=FALSE)
+  quantilesOfRowsNorm <- rowQuantiles(normal, 0.9)
   if (!is.null(tumor)) {
-    quantilesOfRowsTum <- parallelApply(tumor, 1, quantile, probs=0.9, names=FALSE)
+    quantilesOfRowsTum <- rowQuantiles(tumor, 0.9)
     minimums <- apply(rbind(quantilesOfRowsNorm, quantilesOfRowsTum), 2, min)
     return(which(minimums < 0.3))
   } else {
@@ -927,6 +926,8 @@ if (Rcpp_global) {
   Rcpp_global = tryCatch({
   # one compilation for all C++ helpers (each cppFunction call compiles separately)
   sourceCpp(code='#include <Rcpp.h>
+#include <algorithm>
+#include <vector>
 using namespace Rcpp;
 
 // [[Rcpp::export]]
@@ -1005,6 +1006,92 @@ NumericMatrix maxSubArraySumColumns(NumericMatrix x, IntegerVector columns) {
     out(r, 0) = result[0];
     out(r, 1) = result[1];
     out(r, 2) = result[2];
+  }
+  return out;
+}
+
+// order statistic k (0-based) of v, as sort(x, partial = k + 1)[k + 1] in R
+static double orderStatistic(std::vector<double>& v, size_t k) {
+  std::nth_element(v.begin(), v.begin() + k, v.end());
+  return v[k];
+}
+
+// median() of R for a vector without NAs (mean of the two middle values with the
+// long double two-pass algorithm of R mean())
+static double medianAsR(std::vector<double>& v) {
+  size_t n = v.size();
+  size_t half = (n + 1) / 2;
+  if (n % 2 == 1) return orderStatistic(v, half - 1);
+  double a = orderStatistic(v, half - 1);
+  double b = *std::min_element(v.begin() + half, v.end());
+  long double s = (long double) a + (long double) b;
+  s /= 2;
+  if (R_FINITE((double) s)) {
+    long double t = ((long double) a - s) + ((long double) b - s);
+    s += t / 2;
+  }
+  return (double) s;
+}
+
+// quantile(x, probs = p, names = FALSE) (type 7) of every row; rows must not contain NAs
+// [[Rcpp::export]]
+NumericVector rowQuantilesType7Cpp(NumericMatrix m, double p) {
+  R_xlen_t nr = m.nrow(), nc = m.ncol();
+  NumericVector out(nr);
+  std::vector<double> v(nc);
+  double index = 1 + std::max((double) nc - 1, 0.0) * p;
+  double lo = std::floor(index), hi = std::ceil(index);
+  for (R_xlen_t r = 0; r < nr; ++r) {
+    for (R_xlen_t c = 0; c < nc; ++c) v[c] = m(r, c);
+    double xlo = orderStatistic(v, (size_t) lo - 1);
+    double qs = xlo;
+    if (hi > lo) {
+      double xhi = *std::min_element(v.begin() + (size_t) lo, v.end());
+      if (index > lo && xhi != qs) {
+        double h = index - lo;
+        qs = (1 - h) * qs + h * xhi;
+      }
+    }
+    out[r] = qs;
+  }
+  return out;
+}
+
+// medianWithoutHomozygous() of every row: median of the values > 0.3, 0 if there are none
+// [[Rcpp::export]]
+NumericVector rowMediansWithoutHomozygousCpp(NumericMatrix m) {
+  R_xlen_t nr = m.nrow(), nc = m.ncol();
+  NumericVector out(nr);
+  std::vector<double> v;
+  v.reserve(nc);
+  for (R_xlen_t r = 0; r < nr; ++r) {
+    v.clear();
+    for (R_xlen_t c = 0; c < nc; ++c) if (m(r, c) > 0.3) v.push_back(m(r, c));
+    out[r] = v.empty() ? 0.0 : medianAsR(v);
+  }
+  return out;
+}
+
+// robustbase::Qn() of every row without the constant and the finite-sample correction:
+// calls the robustbase own C routine Qn0 (passed as qn0Symbol, the address from
+// getNativeSymbolInfo("Qn0", "robustbase")) once per row, exactly as Qn() does with .C().
+// Rows must not contain NAs and must have at least 2 values.
+// [[Rcpp::export]]
+NumericVector rowQnRawCpp(NumericMatrix m, SEXP qn0Symbol, double k) {
+  typedef void (*Qn0Function)(double*, int*, double*, int*, double*);
+  Qn0Function qn0 = (Qn0Function) R_ExternalPtrAddrFn(qn0Symbol);
+  R_xlen_t nr = m.nrow();
+  int nc = m.ncol();
+  int lengthOfK = 1;
+  NumericVector out(nr);
+  std::vector<double> x(nc);
+  for (R_xlen_t r = 0; r < nr; ++r) {
+    for (int c = 0; c < nc; ++c) x[c] = m(r, c);
+    const void *vmax = vmaxget();
+    double result = 0;
+    qn0(x.data(), &nc, &k, &lengthOfK, &result);
+    vmaxset(vmax);
+    out[r] = result;
   }
   return out;
 }', env = environment())
@@ -1247,4 +1334,78 @@ remove_top_k_noise <- function(mat, k = 2, pseudo_count = 0.01, row_baselines) {
   denoised_mat[denoised_mat < 0] <- 0
   
   return(denoised_mat)
-}
+}
+
+
+# Row-wise statistics. With the C++ helpers they give exactly the same values as
+# apply(m, 1, quantile, probs = p, names = FALSE), apply(m, 1, medianWithoutHomozygous) and
+# apply(m, 1, robustbase::Qn), only much faster; otherwise (no Rcpp, NAs, too few columns)
+# they fall back to parallelApply. A self-check at start-up switches the C++ path off if it
+# ever disagrees with the R functions (e.g. another robustbase version).
+rowStatsCpp_global = FALSE
+qn0Symbol_global = NULL
+
+rowQuantiles <- function(m, p) {
+  if (rowStatsCpp_global && ncol(m) > 0 && nrow(m) > 0 && !anyNA(m)) return(rowQuantilesType7Cpp(m, p))
+  parallelApply(m, 1, quantile, probs=p, names=FALSE)
+}
+
+rowMediansWithoutHomozygous <- function(m) {
+  if (rowStatsCpp_global && ncol(m) > 0 && nrow(m) > 0) return(rowMediansWithoutHomozygousCpp(m))
+  parallelApply(m, 1, medianWithoutHomozygous)
+}
+
+# robustbase::Qn with default constant and finite-sample correction, for every row
+rowQn <- function(m) {
+  n = ncol(m)
+  if (rowStatsCpp_global && n >= 2 && nrow(m) > 0 && !anyNA(m)) {
+    k = choose(n %/% 2 + 1, 2)
+    raw = NULL
+    # Qn itself dominates here, so with a cluster the rows are split over forked processes
+    workers = get0("cl", envir = globalenv(), ifnotfound = NULL)
+    if (!is.null(workers) && nrow(m) >= 10000) {
+      chunks = split(seq_len(nrow(m)), cut(seq_len(nrow(m)), length(workers), labels = FALSE))
+      results = tryCatch(parallel::mclapply(chunks, function(rows) rowQnRawCpp(m[rows,,drop=F], qn0Symbol_global, k), mc.cores = length(workers)),
+                         error = function(e) NULL)
+      if (!is.null(results) && all(vapply(results, is.numeric, logical(1))) && sum(lengths(results)) == nrow(m)) {
+        raw = unlist(results, use.names = FALSE)
+      }
+    }
+    if (is.null(raw)) raw = rowQnRawCpp(m, qn0Symbol_global, k)
+    r = 2.21914 * raw
+    if (n <= 12) {
+      return(r * c(0.399356, 0.99365, 0.51321, 0.84401, 0.6122, 0.85877, 0.66993, 0.87344, 0.72014, 0.88906, 0.75743)[n - 1L])
+    } else {
+      return(r / robustbase:::Qn.finite.c(n))
+    }
+  }
+  parallelApply(m, 1, Qn)
+}
+
+if (Rcpp_global) {
+  rowStatsCpp_global = tryCatch({
+    qn0Symbol_global = getNativeSymbolInfo("Qn0", "robustbase")$address
+    rowStatsCpp_global = TRUE
+    medianWithoutHomozygousCheck <- function(x) {
+      if (length(which(x > 0.3) > 10)) median(x[which(x > 0.3)]) else 0
+    }
+    rng = if (exists(".Random.seed", envir = globalenv())) get(".Random.seed", envir = globalenv()) else NULL
+    set.seed(17)
+    agree = TRUE
+    for (n in c(2, 5, 12, 13, 50, 51)) {
+      m = matrix(rnorm(300 * n, mean = 1, sd = 0.3), ncol = n)
+      m[1:100,] = round(m[1:100,] * 4) / 4
+      m[101:110,] = 0
+      agree = agree && identical(rowQuantiles(m, 0.9), apply(m, 1, quantile, probs=0.9, names=FALSE)) &&
+        identical(rowQuantiles(m, 0.5), apply(m, 1, quantile, probs=0.5, names=FALSE)) &&
+        identical(rowMediansWithoutHomozygous(m), apply(m, 1, medianWithoutHomozygousCheck)) &&
+        identical(rowQn(m), apply(m, 1, Qn))
+    }
+    if (is.null(rng)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", rng, envir = globalenv())
+    if (!agree) print("The C++ row statistics differ from the R functions, using the slower R version.")
+    agree
+  }, error = function(e) {
+    print(paste("The C++ row statistics can not be used, using the slower R version:", conditionMessage(e)))
+    FALSE
+  })
+}
