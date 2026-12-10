@@ -120,6 +120,8 @@ Results (2026-12-10, 29,099 targets; tumor-normal 2.5 min for 8 pairs in 2 proce
 
 Without `--WGD` a WGD tumor of purity p is fitted with a main clone at 2p/(1+p) and a second clone at about half of it (above: 0.7 and 0.325 for p = 0.533). With `--WGD` the main purity is right, subclone fractions are less accurate (wsim0 TN01: 0.268 for a true 0.509) and spurious subclones appear. On male chrX `--WGD` made more false calls (8 instead of 2 in wsim0 TN01).
 
+A report with plots of the three `wsim` tumor-normal WGD tumors is in [wgd_example](wgd_example/README.md) (`helper_scripts/wgd_report.py`).
+
 SNV score (`##WGD evidence` line) of the default runs, 300 simulated somatic SNVs per tumor:
 
 | | WGD tumors | diploid tumors |

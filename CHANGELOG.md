@@ -52,6 +52,7 @@ Developed by German Demidov together with Claude (an AI model by Anthropic), sta
 ### Testing and documentation
 
 - `helper_scripts/simulate_cohorts.py`, `compare_simulation.py` and `benchmark_report.py`: synthetic cohorts with a known truth, truth comparison and a benchmark report ([doc/simulation_testing.md](doc/simulation_testing.md), [doc/benchmark](doc/benchmark/README.md)).
+- `helper_scripts/wgd_report.py`: example report on simulated WGD tumors with diagnostic plots, SNV VAF evidence and calls with and without `--WGD` against truth ([doc/wgd_example](doc/wgd_example/README.md)).
 - Unused and unreachable code removed.
 - README and manuals rewritten for 2.0.0.
 
