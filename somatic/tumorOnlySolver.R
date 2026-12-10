@@ -133,21 +133,6 @@ tumorOnlyAllowedArms <- function(bafTable, leftBorders, rightBorders, endsOfChro
   namesOfChromArms[union(indicesOfAllowedChroms, indicesOfAllowedButNotBestChroms)]
 }
 
-# Lowest median log2 coverage ratio of an autosomal arm with at least minTargets targets
-lowestArmMedian <- function(logRatios, bed, leftBorders, rightBorders, endsOfChroms, minTargets = 100) {
-  medians = c()
-  for (l in 1:length(leftBorders)) {
-    chrom = names(leftBorders)[l]
-    if (chrom %in% c("chrX", "chrY")) next
-    inChrom = bed[,1] == chrom
-    for (rows in list(which(inChrom & bed[,3] <= as.numeric(leftBorders[[l]])), which(inChrom & bed[,2] >= as.numeric(rightBorders[[l]])))) {
-      if (length(rows) >= minTargets) medians = c(medians, median(logRatios[rows]))
-    }
-  }
-  if (length(medians) == 0) return(NA)
-  min(medians)
-}
-
 startCoordOfNonInterruptedSegment = 1
 shiftsOfCoverage <- c()
 colours = colors()[c(30, 114, 518, 148, 93, 456, 459, 552, 256, 652, 373, 68, 6, 600, 414,30, 114, 518, 148, 93, 456, 459, 552, 256, 652, 373, 68, 6, 600, 414)]
@@ -263,15 +248,13 @@ for (sam_no in 1:ncol(coverage.normalised)) {
       shiftOfCoverage = somaticHelpersForBaseline$find_baseline_level(allowedArmsForBaseline, log2(coverage.normalised[,sam_no]^2 + 10^-10), bedFileFiltered)
       print(paste("Potential shift lines of diploid states", paste(round(shiftOfCoverage, digits=4), collapse="; "), " - if there are more than 1 different shift, you may specify which one you want to choose by putting --shiftToTry flag"))
       if (length(shiftOfCoverage) >= opt$shiftToTry) shiftOfCoverage = shiftOfCoverage[opt$shiftToTry]
-      # plausibility: no arm can lie below a clonal 1/0 at purity 1 (log2 ratio -1); if one does, the
-      # chosen level is a gain (e.g. 2/2, which is allele-balanced too) and the 1/1 arms were too few
-      if (is.null(opt$guideBaseline) && length(shiftOfCoverage) == 1 && !is.na(shiftOfCoverage)) {
-        lowestArm = lowestArmMedian(log2(coverage.normalised[,sam_no]^2 + 10^-10), bedFileFiltered, left_borders, right_borders, ends_of_chroms)
-        if (!is.na(lowestArm) && lowestArm - shiftOfCoverage < -1.15) {
-          print(paste("The baseline from BAF-balanced arms (", round(shiftOfCoverage, 3), ") would put an arm at", round(lowestArm - shiftOfCoverage, 2),
-                      "(below a clonal 1/0), so it is probably a balanced gain; the median of the chromosome medians stays the baseline. Use --guideBaseline to set it."))
-          shiftOfCoverage = NA
-        }
+      # The BAF arms only move the baseline down. Above the median of the chromosome medians the lowest
+      # allele-balanced level is often a balanced gain (2/2): with few 1/1 arms, a 2/2 baseline explains
+      # coverage and BAF exactly as well (the same ambiguity as a whole genome duplication), and the
+      # median is the better tie-breaker. Below it, the median sat on gained arms.
+      if (is.null(opt$guideBaseline) && opt$shiftToTry == 1 && length(shiftOfCoverage) == 1 && !is.na(shiftOfCoverage) && shiftOfCoverage > 0) {
+        print(paste("The lowest BAF-balanced level is", round(shiftOfCoverage, 3), "above the median of the chromosome medians; the median stays the baseline (use --guideBaseline, or --shiftToTry 2 or higher, to change it)."))
+        shiftOfCoverage = NA
       }
       if (length(shiftOfCoverage) == 1 && !is.na(shiftOfCoverage)) {
         # coverage.normalised is on the square-root scale
