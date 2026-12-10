@@ -18,6 +18,16 @@ prepareDataAndCall <- function(bedFileForCluster, tmpNormal, tumor, genderOfSamp
   tmpNormal = listOfTmpNormalAndTmpTumor[[1]] 
   tmpTumor = listOfTmpNormalAndTmpTumor[[2]] 
   rm(listOfTmpNormalAndTmpTumor)
+  if (opt$denoise > 0) {
+    # CNA-safe denoising of normals and tumors together (autosomes), see denoise_somatic_matrix
+    print("You requested denoising of your data (tumor-normal).")
+    autosomesForDenoise = which(!bedFileForCluster[,1] %in% c("chrX", "chrY"))
+    denoised = denoise_somatic_matrix(bedFileForCluster[autosomesForDenoise,], cbind(tmpNormal, tmpTumor)[autosomesForDenoise,])
+    tmpNormal[autosomesForDenoise,] = denoised$coverage[,1:ncol(tmpNormal)]
+    tmpTumor[autosomesForDenoise,] = denoised$coverage[,(ncol(tmpNormal) + 1):ncol(denoised$coverage)]
+    somaticDenoiseLine <<- paste0("##denoising (autosomes, on-target): ", denoised$components, " noise component(s) removed")
+    rm(denoised)
+  }
   
   listOfValue <- formilngLogFoldChange(pairs, tmpNormal, tmpTumor, bedFileForCluster, genderOfSamples)
   matrixOfLogFold <- listOfValue[[1]]

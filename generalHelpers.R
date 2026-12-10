@@ -1337,6 +1337,71 @@ remove_top_k_noise <- function(mat, k = 2, pseudo_count = 0.01, row_baselines) {
 }
 
 
+# Denoising for tumor samples (--denoise in tumor-normal and tumor-only mode).
+# The robust PCA above treats every large deviation shared by several samples as low rank, so in
+# tumors it shrinks or removes arm-level and recurrent CNAs. Here the noise components are learned
+# only from the high-pass part of the coverage: per sample, log2 coverage minus its running median
+# along the genome (window 31 targets). CNAs are piecewise constant along the genome and stay in the
+# running median; systematic noise (capture efficiency, GC, batches) is target-specific and stays in
+# the residual. Targets in short runs that the running median keeps (focal CNAs, homozygous
+# deletions) and single extreme values are masked, filled in by an EM low-rank fit and not used to
+# fit the sample weights. The number of components is the number of singular values above the edge
+# expected for pure noise (Marchenko-Pastur, x1.2), at most a third of the samples. Each sample's
+# weights are a Huber regression of its residual on the components, and the fitted noise is divided
+# out of the coverage (exact zeroes stay zero). Rows: targets, columns: samples, values on the
+# linear scale (e.g. coverage relative to the cohort median).
+denoise_somatic_matrix <- function(bed, coverage, window = 31, maxComponents = NULL, cutoff = 4, emIterations = 5) {
+  if (nrow(coverage) < 200 || ncol(coverage) < 6) {
+    print("Denoising skipped: it needs at least 6 samples and 200 regions.")
+    return(list(coverage = coverage, components = 0))
+  }
+  logCov = log2(pmax(coverage, 1e-3))
+  # blocks of consecutive targets: one chromosome, split at gaps > 3 Mb (centromeres)
+  starts = as.numeric(bed[,2])
+  newBlock = c(TRUE, bed[-1,1] != bed[-nrow(bed),1] | diff(starts) > 3e6)
+  block = cumsum(newBlock)
+  runningMedian = function(mat, w) {
+    out = mat
+    for (b in unique(block)) {
+      i = which(block == b)
+      ww = min(w, length(i) - (1 - length(i) %% 2))
+      if (ww < 3) next
+      for (j in 1:ncol(mat)) out[i,j] = runmed(mat[i,j], ww, endrule = "median")
+    }
+    out
+  }
+  residual = logCov - runningMedian(logCov, window)
+  scales = apply(residual, 2, mad)
+  scales[scales <= 0] = median(scales[scales > 0])
+  z = sweep(residual, 2, scales, "/")
+  shortRuns = runningMedian(residual, 5)
+  shortRunScales = apply(shortRuns, 2, mad)
+  shortRunScales[shortRunScales <= 0] = median(shortRunScales[shortRunScales > 0])
+  mask = abs(z) > cutoff | sweep(abs(shortRuns), 2, 3 * shortRunScales, ">")
+  z[mask] = 0
+  nMax = min(ncol(z) %/% 3, 20)
+  if (!is.null(maxComponents)) nMax = min(nMax, maxComponents)
+  sv = svd(z, nu = nMax, nv = nMax)
+  edge = sqrt(nrow(z)) + sqrt(ncol(z))
+  k = sum(sv$d[seq_len(nMax)] > 1.2 * edge)
+  print(paste0("Denoising: singular values / random noise edge: ", paste(round(head(sv$d, nMax + 1) / edge, 2), collapse=" "),
+               "; ", k, " noise component(s) removed, ", round(100 * mean(mask), 2), "% of values masked."))
+  if (k == 0) return(list(coverage = coverage, components = 0))
+  for (it in seq_len(emIterations)) {
+    fitted = sv$u[,1:k,drop=F] %*% (sv$d[1:k] * t(sv$v[,1:k,drop=F]))
+    z[mask] = fitted[mask]
+    sv = svd(z, nu = k, nv = k)
+  }
+  U = sv$u[,1:k,drop=F]
+  for (j in 1:ncol(coverage)) {
+    ok = !mask[,j]
+    fit = MASS::rlm(residual[ok,j] ~ U[ok,,drop=F] - 1, psi = MASS::psi.huber, maxit = 50)
+    coverage[,j] = coverage[,j] / 2 ^ as.numeric(U %*% coef(fit))
+  }
+  return(list(coverage = coverage, components = k))
+}
+
+
 # Row-wise statistics. With the C++ helpers they give exactly the same values as
 # apply(m, 1, quantile, probs = p, names = FALSE), apply(m, 1, medianWithoutHomozygous) and
 # apply(m, 1, robustbase::Qn), only much faster; otherwise (no Rcpp, NAs, too few columns)

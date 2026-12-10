@@ -156,6 +156,7 @@ class Sample:
         self.hapA = np.ones(n)  # expected copies of haplotype A
         self.hapB = np.ones(n)
         self.events = []
+        self.large = []
 
     def total(self):
         return self.hapA + self.hapB
@@ -184,7 +185,7 @@ def new_germline(name, chroms, chrom_idx, rng, n_cnvs_mean=3):
     return s
 
 
-def add_somatic(normal, name, chroms, chrom_idx, rng, args):
+def add_somatic(normal, name, chroms, chrom_idx, rng, args, large=None):
     """Copy a normal and put somatic CNAs on top. Returns tumor + its clone info."""
     t = Sample(name, normal.sex, len(chroms))
     t.hapA, t.hapB = normal.hapA.copy(), normal.hapB.copy()
@@ -205,6 +206,8 @@ def add_somatic(normal, name, chroms, chrom_idx, rng, args):
             fractions.append(round(f3, 3))
         n_clones = len(fractions)
     spacing = args.spacing
+    if large is not None:
+        place_large_events(t, free, fractions, n_clones, large)
     plan = []
     for _ in range(int(rng.integers(args.min_long, args.max_long + 1))):
         mb = rng.uniform(2, 20)
@@ -233,6 +236,57 @@ def add_somatic(normal, name, chroms, chrom_idx, rng, args):
         t.hapB[seg] = (1 - f) * 1 + f * minor
         t.events.append(("somatic", seg, major, minor, f, clone))
     return t, purity, n_clones, fractions
+
+
+
+LARGE_STATES = [(1, 0), (2, 1), (2, 0), (2, 2), (3, 1)]
+
+
+def large_event_plan(args, rng, recurrent):
+    """Whole-arm / whole-chromosome CNAs of one tumor: `recurrent` (cohort-level list of
+    (arms, major, minor)) each with probability --recurrent-freq, plus --arm-cnas random ones."""
+    plan = [(arms, major, minor, 0, "recurrent_focal" if isinstance(arms, tuple) else "recurrent")
+            for arms, major, minor in recurrent if rng.random() < args.recurrent_freq]
+    used = set(a for p in plan if not isinstance(p[0], tuple) for a in p[0])
+    arm_ids = sorted(ARM_TARGETS)
+    for _ in range(args.arm_cnas):
+        for _ in range(50):
+            a = arm_ids[rng.integers(len(arm_ids))]
+            arms = [a]
+            if rng.random() < 0.5:  # whole chromosome: both arms of a's chromosome
+                arms = [b for b in arm_ids if ARM_CHROM[b] == ARM_CHROM[a]]
+            if not used.intersection(arms):
+                break
+        else:
+            continue
+        used.update(arms)
+        major, minor = LARGE_STATES[rng.integers(len(LARGE_STATES))]
+        plan.append((arms, major, minor, -1, "chromosome" if len(arms) > 1 else "arm"))
+    return plan
+
+
+def place_large_events(t, free, fractions, n_clones, large):
+    """Put the planned arm/chromosome events into tumor t. Targets already taken
+    (germline CNVs) are skipped, so an event is written as runs of free targets."""
+    plan, rng = large
+    for arms, major, minor, clone, kind in plan:
+        if clone < 0:
+            clone = int(rng.integers(n_clones)) if rng.random() < 0.3 else 0
+        f = fractions[clone]
+        if isinstance(arms, tuple):  # recurrent focal event: (first target, length)
+            idx = np.arange(arms[0], arms[0] + arms[1])
+        else:
+            idx = np.concatenate([ARM_TARGETS[a] for a in arms])
+        idx = idx[free[idx]]
+        if len(idx) == 0:
+            continue
+        free[idx] = False
+        t.hapA[idx] = (1 - f) * 1 + f * major
+        t.hapB[idx] = (1 - f) * 1 + f * minor
+        breaks = np.where((np.diff(idx) != 1) | (ARM[idx[1:]] != ARM[idx[:-1]]))[0] + 1
+        for seg in np.split(idx, breaks):
+            t.events.append(("somatic", seg, major, minor, f, clone))
+            t.large.append((seg, kind))
 
 
 def add_somatic_wgd(normal, name, chroms, chrom_idx, rng, args):
@@ -393,6 +447,35 @@ def simulate_coverage(sample, depth, efficiency, rng):
     return rng.poisson(depth * efficiency * sample.total() / 2.0)
 
 
+
+def noisy_somatic_coverage(normals, tumors, efficiency, depth, args, folder, stream):
+    """Coverage of a somatic cohort with systematic noise (own random stream; the
+    depths still come from depth() so the call sequence of the main stream is kept).
+    log efficiency of a sample = log(shared efficiency) + sum_k w_k * P_k (+ tumor profile)."""
+    nrng = np.random.default_rng([args.seed, 23, stream])
+    n = len(efficiency)
+    K = args.somatic_noise_factors
+    profiles = [nrng.normal(0, args.somatic_noise_sd, n) for _ in range(K)]
+    tumor_profile = nrng.normal(0, args.tumor_batch_sd, n) if args.tumor_batch_sd > 0 else np.zeros(n)
+    rows = []
+
+    def cov(s, is_tumor):
+        w = nrng.normal(0, 1, K)
+        logeff = sum((w[k] * profiles[k] for k in range(K)), np.zeros(n))
+        if is_tumor:
+            logeff = logeff + tumor_profile
+        rows.append((s.name, ";".join("%.3f" % x for x in w)))
+        return nrng.poisson(depth() * efficiency * np.exp(logeff) * s.total() / 2.0)
+
+    ncov = [cov(s, False) for s in normals]
+    tcov = [cov(s, True) for s in tumors]
+    with open(os.path.join(folder, "noise_weights.tsv"), "w") as fh:
+        fh.write("sample\tfactor_weights\n")
+        for r in rows:
+            fh.write("%s\t%s\n" % r)
+    return ncov, tcov
+
+
 def make_snvs(n, rng, rate):
     """Positions (target indices) and genotype per sample: True = het."""
     idx = np.sort(rng.choice(n, int(n * rate), replace=False))
@@ -538,6 +621,25 @@ def main():
     ap.add_argument("--outliers", type=int, default=0,
                     help="germline cohort only: extra low-quality samples (cycled types: noisy, mixed, "
                          "lowdepth, noisy_strong, wavy), each made from one batch; written to batches.tsv")
+    ap.add_argument("--arm-cnas", type=int, default=0,
+                    help="somatic cohorts: whole-arm (50%%) or whole-chromosome CNAs per tumor "
+                         "(1/0, 2/1, 2/0, 2/2, 3/1; 30%% in a random clone, else clonal)")
+    ap.add_argument("--recurrent-arms", type=int, default=0,
+                    help="somatic cohorts: number of cohort-level recurrent arm/chromosome CNAs "
+                         "(same region and state in many tumors, clonal)")
+    ap.add_argument("--recurrent-focal", type=int, default=0,
+                    help="somatic cohorts: number of cohort-level recurrent focal CNAs of 12 targets "
+                         "(alternating 7/1 amplification and 0/0 deletion, clonal), same frequency")
+    ap.add_argument("--recurrent-freq", type=float, default=0.5,
+                    help="probability that a tumor carries each recurrent CNA")
+    ap.add_argument("--somatic-noise-factors", type=int, default=0,
+                    help="somatic cohorts: K latent per-target log-efficiency profiles (sd --somatic-noise-sd); "
+                         "each sample (tumors and normals) gets its own N(0,1) weight per profile, "
+                         "systematic noise that does not cancel in tumor/normal ratios")
+    ap.add_argument("--somatic-noise-sd", type=float, default=0.1)
+    ap.add_argument("--tumor-batch-sd", type=float, default=0.0,
+                    help="somatic cohorts: one per-target log-efficiency profile shared by all tumors "
+                         "(e.g. FFPE vs blood), sd of that profile")
     args = ap.parse_args()
 
     rng = np.random.default_rng(args.seed)
@@ -549,6 +651,12 @@ def main():
     new_arm = np.ones(n, bool)
     new_arm[1:] = (chroms[1:] != chroms[:-1]) | (starts[1:] - starts[:-1] > 2 * args.spacing)
     ARM = np.cumsum(new_arm)
+    global ARM_TARGETS, ARM_CHROM
+    ARM_TARGETS, ARM_CHROM = {}, {}
+    for a in np.unique(ARM):
+        idx = np.where(ARM == a)[0]
+        if chroms[idx[0]] in AUTOSOMES and len(idx) >= 20:
+            ARM_TARGETS[a], ARM_CHROM[a] = idx, chroms[idx[0]]
     efficiency = rng.gamma(20, 1 / 20.0, n)
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "bed.bed"), "w") as fh:
@@ -599,9 +707,30 @@ def main():
         os.makedirs(os.path.join(d, "bafs"), exist_ok=True)
         prefix = "TN" if mode == "tumor_normal" else "TO"
         normals, tumors, truth_rows, sample_rows = [], [], [], []
+        large_mode = args.arm_cnas > 0 or args.recurrent_arms > 0 or args.recurrent_focal > 0
+        if large_mode:
+            # own random stream: without these options the cohort is unchanged
+            lrng = np.random.default_rng([args.seed, 19, 0 if mode == "tumor_normal" else 1])
+            arm_ids = sorted(ARM_TARGETS)
+            recurrent = []
+            for _, a in zip(range(args.recurrent_arms), lrng.permutation(arm_ids)):
+                arms = [a]
+                if lrng.random() < 0.3:
+                    arms = [b for b in arm_ids if ARM_CHROM[b] == ARM_CHROM[a]]
+                if any(a2 in r[0] for r in recurrent for a2 in arms):
+                    continue
+                major, minor = [(2, 1), (1, 0)][len(recurrent) % 2]
+                recurrent.append((arms, major, minor))
+            taken = set(a for r in recurrent for a in r[0])
+            free_arms = [a for a in arm_ids if a not in taken and len(ARM_TARGETS[a]) > 60]
+            for j, a in zip(range(args.recurrent_focal), lrng.permutation(free_arms)):
+                first = ARM_TARGETS[a][int(lrng.integers(5, len(ARM_TARGETS[a]) - 20))]
+                major, minor = [(7, 1), (0, 0)][j % 2]
+                recurrent.append(((int(first), 12), major, minor))
         for i in range(1, args.n + 1):
             nrm = new_germline("%s%02d_N" % (prefix, i), chroms, chrom_idx, rng)
-            tum, pur, ncl, fr = add_somatic(nrm, "%s%02d_T" % (prefix, i), chroms, chrom_idx, rng, args)
+            large = (large_event_plan(args, lrng, recurrent), lrng) if large_mode else None
+            tum, pur, ncl, fr = add_somatic(nrm, "%s%02d_T" % (prefix, i), chroms, chrom_idx, rng, args, large)
             # WGD tumors and somatic SNVs use their own random streams: without them the cohort is unchanged
             if i <= args.wgd_tumors:
                 wrng = np.random.default_rng([args.seed, 11, i, 0 if mode == "tumor_normal" else 1])
@@ -621,8 +750,19 @@ def main():
                                 1 if getattr(tum, "wgd", False) else 0))
             truth_rows += [(nrm.name, e) for e in nrm.events]
             truth_rows += [(tum.name, e) for e in tum.events]
-        ncov = [simulate_coverage(s, depth(), efficiency, rng) for s in normals]
-        tcov = [simulate_coverage(s, depth(), efficiency, rng) for s in tumors]
+        if args.somatic_noise_factors > 0 or args.tumor_batch_sd > 0:
+            ncov, tcov = noisy_somatic_coverage(normals, tumors, efficiency, depth, args, d,
+                                                0 if mode == "tumor_normal" else 1)
+        else:
+            ncov = [simulate_coverage(s, depth(), efficiency, rng) for s in normals]
+            tcov = [simulate_coverage(s, depth(), efficiency, rng) for s in tumors]
+        if large_mode:
+            with open(os.path.join(d, "truth_large_events.tsv"), "w") as fh:
+                fh.write("sample\tchr\tstart\tend\tn_targets\tkind\n")
+                for tum in tumors:
+                    for seg, kind in tum.large:
+                        fh.write("%s\t%s\t%d\t%d\t%d\t%s\n" % (tum.name, chroms[seg[0]], starts[seg[0]],
+                                                              ends[seg[-1]], len(seg), kind))
         if mode == "tumor_normal":
             write_cov(os.path.join(d, "normal.cov"), chroms, starts, ends, normals, ncov)
             write_cov(os.path.join(d, "tumor.cov"), chroms, starts, ends, tumors, tcov)

@@ -204,7 +204,7 @@ option_list = list(
               help="Remove less GC extreme regions, useful for panels, almost does not effect for genomes"),
 
   make_option("--denoise", type="double", default=0, 
-              help="number of components of noise to remove, default=0 (no noise removal)"),  
+              help="germline: strength of the robust PCA noise removal (lambda multiplier, higher = more removed); tumor-normal and tumor-only: any value > 0 turns on CNA-safe denoising, the number of noise components is chosen from the data. 0 = off [default %default]"),  
   
   make_option(c("-d","--debug"), action="store_true", default=FALSE, help="Print debugging information while running.")
 ); 
@@ -257,6 +257,8 @@ if (is.null(opt$normal) | is.null(opt$bed)) {
 setwd(opt$folderWithScript)
 source(paste0(opt$folderWithScript, "/generalHelpers.R"))
 source(paste0(opt$folderWithScript, "/somatic/wgdEvidence.R"))
+# header line written into somatic outputs when --denoise is used (NULL = no line)
+somaticDenoiseLine = NULL
 
 ### PLOTTING OF PICTURES (DOES NOT REALLY NECESSARY IF YOU HAVE IGV SEGMENTS)
 plottingOfPNGs = F
@@ -823,7 +825,23 @@ if (framework == "germline") {
     rm(coverage)
 	
 
-	if (opt$denoise > 0) {
+	if (opt$denoise > 0 & opt$onlyTumor) {
+		# tumors are part of this matrix: robust PCA would shrink arm-level and recurrent CNAs,
+		# so tumor-only uses the CNA-safe denoising (autosomes only), see denoise_somatic_matrix
+		print("You requested denoising of your data (tumor-only).")
+		autosomesForDenoise = which(!bedFile[,1] %in% c("chrX", "chrY"))
+		denoised = denoise_somatic_matrix(bedFile[autosomesForDenoise,], coverage.normalised[autosomesForDenoise,] ^ 2)
+		coverage.normalised[autosomesForDenoise,] = sqrt(denoised$coverage)
+		# re-estimate the region and sample noise levels on the denoised data (otherwise the calls
+		# would still use the noise level of the raw data), re-centre the denoised regions
+		denoisedScale = calculateLocationAndScale(bedFile, coverage.normalised, genderOfSamples, autosomes)
+		coverage.normalised[autosomesForDenoise,] = sweep(coverage.normalised[autosomesForDenoise,,drop=F], 1, denoisedScale[[1]][autosomesForDenoise,1] + 10**-40, FUN="/")
+		mediansAndSds[[1]][,2] = denoisedScale[[1]][,2]
+		mediansAndSds[[2]] = denoisedScale[[2]]
+		rm(denoisedScale)
+		somaticDenoiseLine = paste0("##denoising (autosomes, on-target): ", denoised$components, " noise component(s) removed")
+		rm(denoised)
+	} else if (opt$denoise > 0) {
 		print("You requested denoising of your data.")
 		coverage.normalised = sqrt(denoise_input_matrix(bedFile, coverage.normalised ^ 2, genderOfSamples, opt$denoise))
 	}

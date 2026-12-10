@@ -66,6 +66,17 @@ somatic speedup, 2026-12-09) plus ~5 s per pair of BAF preprocessing; it can be
 split by running several processes with subsets of `pairs.txt` (use a separate
 copy of the BAF folder per process, ClinCNV writes into it).
 
+## Large CNAs and systematic noise in somatic cohorts
+
+For testing `--denoise` (see [benchmark/denoise.md](benchmark/denoise.md)):
+
+* `--arm-cnas N`: N extra CNAs per tumor covering a whole arm (50%) or a whole chromosome (1/0, 2/1, 2/0, 2/2, 3/1; 30% of them in a random clone, the rest clonal).
+* `--recurrent-arms K`, `--recurrent-focal K`, `--recurrent-freq F`: K arm/chromosome CNAs (alternating 2/1 and 1/0) and K focal CNAs of 12 targets (alternating 7/1 and 0/0), each fixed for the cohort and carried by a tumor with probability F (clonal).
+* Targets of germline CNVs are left out of these events, so an event is written as runs of targets. `truth_large_events.tsv` lists them with their kind (arm, chromosome, recurrent, recurrent_focal); they are also in `truth_cnvs.tsv`.
+* `--somatic-noise-factors K`, `--somatic-noise-sd S`: K per-target log-efficiency profiles (sd S), every sample (tumors and normals) gets its own N(0,1) weight per profile, written to `noise_weights.tsv`. `--tumor-batch-sd S`: one more profile shared by all tumors.
+
+All of these use their own random streams, so without them a cohort is unchanged. The noise options change only the coverage, not the CNAs, so a noisy and a noise-free cohort with the same seed have the same truth when the somatic cohort is simulated alone (`--cohorts tumor_normal` or `--cohorts tumor_only`). `helper_scripts/denoise_matrix_check.R` compares the CNA signal kept by both `--denoise` procedures on such a pair without running ClinCNV.
+
 ## Results on seed 1 (2026-12-09, 29,099 targets)
 
 These numbers were measured before the BAF likelihood fix for balanced states and the retuned somatic defaults of version 2.0.0. With those, tumor-normal target precision on the same cohort is 0.993 (see the off-target section of [benchmark/findings.md](benchmark/findings.md)); the current tumor-normal benchmark is in [benchmark](benchmark/README.md).
