@@ -45,7 +45,7 @@ The number of components is chosen from the singular values of the high-pass res
 
 ## Full ClinCNV runs
 
-Tumor-normal and tumor-only with `--noPlot`, current defaults, with and without `--denoise 1`. "Wrong baseline": tumors with target precision < 0.7, nearly always a 2/2 baseline chosen for a tumor with many gains (independent of denoising: as many in the noise-free runs). Event recall: >= 50% of the CNA's targets called; CN ok: total copy number right among detected.
+Tumor-normal and tumor-only with `--noPlot`, current defaults, with and without `--denoise 1`. "Wrong baseline": tumors with target precision < 0.7, a 1/0 level taken as the diploid baseline (independent of denoising: as many in the noise-free runs; caused by the BAF arm filter bug fixed afterwards, see [baseline_arms.md](baseline_arms.md), which also has these cohorts after the fix). Event recall: >= 50% of the CNA's targets called; CN ok: total copy number right among detected.
 
 Tumor-normal:
 
