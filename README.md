@@ -217,7 +217,7 @@ chrI[char] \t start[int] \t end[int] \t id[char, e.g. chr_pos] \t altAlleleFrequ
 chr1    2488153 2488153 chr1_2488153    0.4913  289
 ```
 
-[helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py) writes these files from VCFs or BAMs, see [Preparing the input files](#preparing-the-input-files). Name each file after its sample (`TumorSample1.tsv`) and put tumor and normal files into one folder for `--bafFolder`. Samples without a BAF file are called from coverage only. An optional `<TumorID>_somatic.tsv` in the same format with the tumor's somatic SNVs is used only for the whole genome duplication score in the output header, never for calling. ClinCNV writes its BAF plots and tracks into a `results` subfolder of that folder, so give every parallel ClinCNV process its own copy of it.
+[helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py) writes these files from VCFs or BAMs, see [Preparing the input files](#preparing-the-input-files). Name each file after its sample (`TumorSample1.tsv`) and put tumor and normal files into one folder for `--bafFolder`. Instead of a BAF file the folder can hold the sample's VCF or gVCF (`TumorSample1.vcf.gz`, `TumorSample1_germline.g.vcf.gz`, ...): ClinCNV then runs `baf_extractor.py` on it itself (needs `python3`), see [doc/baf_extraction.md](doc/baf_extraction.md#vcfs-in-the-baf-folder). Samples with neither are called from coverage only. An optional `<TumorID>_somatic.tsv` in the same format with the tumor's somatic SNVs is used only for the whole genome duplication score in the output header, never for calling. ClinCNV writes its BAF plots and tracks into a `results` subfolder of that folder, so give every parallel ClinCNV process its own copy of it.
 
 ### Pairs file (tumor-normal)
 
@@ -307,7 +307,7 @@ Defaults are in brackets. `Rscript clinCNV.R --help` prints the same list.
 | `--bedOfftarget` | GC-annotated off-target `.bed` file. |
 | `--pair` | Pairs file, `tumor,normal` per line [`pairs.txt`]. |
 | `--triosFile` | Trios file, `child,mother,father` per line. Switches to trio mode. |
-| `--bafFolder` | Folder with BAF `.tsv` files of tumors and normals, made with `helper_scripts/baf_extractor.py`. |
+| `--bafFolder` | Folder with BAF `.tsv` files of tumors and normals, made with `helper_scripts/baf_extractor.py`. A sample without one but with a VCF/gVCF in the folder gets it automatically. |
 | `--out` | Output folder [`./result/`]. |
 | `--colNum` | Column of the `.cov` files where the samples start [4]. |
 | `--folderWithScript` | Folder with `clinCNV.R` [current folder]. |

@@ -14,6 +14,19 @@ Columns: chromosome (always with the `chr` prefix), position, position, id, alte
 
 Next to every BAF file the script writes an IGV track `<sample>_baf.igv` (BAF as points between 0 and 1; normals green, tumors red). Turn it off with `--no-igv`. ClinCNV reads only the `.tsv` files, so the tracks can stay in the BAF folder.
 
+## VCFs in the BAF folder
+
+ClinCNV can run the script itself. In tumor-normal and tumor-only mode, every sample that has no `<sample>.tsv` in `--bafFolder` is looked up there as a VCF: `<sample><suffix>` plus `.vcf`, `.vcf.gz`, `.gvcf`, `.gvcf.gz`, `.g.vcf` or `.g.vcf.gz` (any case). The suffix may be empty or start with `.`, `_` or `-`, so `Tumor1.vcf.gz`, `Tumor1_germline.vcf.gz` and `Tumor1.hc.g.vcf.gz` all belong to `Tumor1`. A file that also fits a longer sample name of the cohort belongs to that sample (`Sample1_T.vcf` is the tumor `Sample1_T`, not `Sample1`); if several files fit, the shortest name wins and the choice is printed.
+
+| what is there | what ClinCNV runs |
+|---|---|
+| tumor-normal pair, VCFs of both | `pair --normal-vcf ... --tumor-vcf ...` (sites heterozygous in the normal; the tumor VCF must report these sites, which a gVCF or joint genotyping does) |
+| only one VCF of a pair | `vcf` mode for that sample (heterozygous SNVs for the normal, `--all-genotypes` for the tumor) |
+| tumor-only sample | `vcf --all-genotypes` (tumor-only also uses homozygous sites) |
+| no `.tsv` and no VCF | nothing: the sample is analysed from coverage only |
+
+The new `<sample>.tsv` (and its IGV track) is written into the BAF folder with the default filters, so the next run reads it directly; a BAF file that is already there is never replaced. If the script fails (no `python3`, an unreadable VCF), the error is printed and the sample is analysed without BAFs. With multi-sample VCFs, or to change filters, use a BAM, or a panel for tumor-only, run the script yourself as described below. The jobs run in parallel with `--numberOfThreads`.
+
 ## Allele counts from any VCF
 
 The script looks for the read counts of the chosen sample in this order and uses the first that is there:
