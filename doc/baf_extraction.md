@@ -1,6 +1,18 @@
 # B-allele frequency (BAF) files
 
-ClinCNV uses B-allele frequencies in somatic mode (tumor-normal and tumor-only). [`helper_scripts/baf_extractor.py`](../helper_scripts/baf_extractor.py) writes them from the VCF files of any common variant caller, and optionally from BAM/CRAM files. It needs Python 3 only; counting reads in BAM/CRAM files needs [pysam](https://pysam.readthedocs.io) (`pip install pysam`).
+ClinCNV uses B-allele frequencies in somatic mode (tumor-normal and tumor-only).
+
+**You don't have to make BAF files yourself.** Copy or link the VCF or gVCF of each sample into the folder you give as `--bafFolder`, named after the sample, and ClinCNV makes the BAF files when it starts:
+
+```
+/path/to/bafs/
+    Normal1.vcf.gz
+    Tumor1_germline.g.vcf.gz
+```
+
+That's all; the naming rule and what is run are in [VCFs in the BAF folder](#vcfs-in-the-baf-folder). The rest of this page is for making the files by hand, e.g. with tumor counts from the BAM or a common-SNP panel for tumor-only.
+
+[`helper_scripts/baf_extractor.py`](../helper_scripts/baf_extractor.py) writes them from the VCF files of any common variant caller, and optionally from BAM/CRAM files. It needs Python 3 only; counting reads in BAM/CRAM files needs [pysam](https://pysam.readthedocs.io) (`pip install pysam`).
 
 ## Output
 
@@ -16,7 +28,7 @@ Next to every BAF file the script writes an IGV track `<sample>_baf.igv` (BAF as
 
 ## VCFs in the BAF folder
 
-ClinCNV can run the script itself. In tumor-normal and tumor-only mode, every sample that has no `<sample>.tsv` in `--bafFolder` is looked up there as a VCF: `<sample><suffix>` plus `.vcf`, `.vcf.gz`, `.gvcf`, `.gvcf.gz`, `.g.vcf` or `.g.vcf.gz` (any case). The suffix may be empty or start with `.`, `_` or `-`, so `Tumor1.vcf.gz`, `Tumor1_germline.vcf.gz` and `Tumor1.hc.g.vcf.gz` all belong to `Tumor1`. A file that also fits a longer sample name of the cohort belongs to that sample (`Sample1_T.vcf` is the tumor `Sample1_T`, not `Sample1`); if several files fit, the shortest name wins and the choice is printed.
+Drop the VCFs into the BAF folder and ClinCNV runs the script itself. In tumor-normal and tumor-only mode, every sample that has no `<sample>.tsv` in `--bafFolder` is looked up there as a VCF: `<sample><suffix>` plus `.vcf`, `.vcf.gz`, `.gvcf`, `.gvcf.gz`, `.g.vcf` or `.g.vcf.gz` (any case). The suffix may be empty or start with `.`, `_` or `-`, so `Tumor1.vcf.gz`, `Tumor1_germline.vcf.gz` and `Tumor1.hc.g.vcf.gz` all belong to `Tumor1`. A file that also fits a longer sample name of the cohort belongs to that sample (`Sample1_T.vcf` is the tumor `Sample1_T`, not `Sample1`); if several files fit, the shortest name wins and the choice is printed.
 
 | what is there | what ClinCNV runs |
 |---|---|
