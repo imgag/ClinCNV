@@ -41,11 +41,11 @@ On 40 simulated tumor-normal pairs with up to 3 clones (see [doc/benchmark](doc/
 
 | | 1.x | 2.0.0 |
 |---|---|---|
-| target precision | 0.835 | 0.993 |
-| copy number correct among found CNAs | 93.1% | 95.5% |
-| purity, mean absolute error | 0.042 | 0.009 |
+| target precision | 0.835 | 0.991 |
+| copy number correct among found CNAs | 93.1% | 97.3% |
+| purity, mean absolute error | 0.042 | 0.008 |
 | single-clone tumors reported with one clone | 0 / 18 | 18 / 18 |
-| samples with exactly the right clone structure | 10 / 40 | 31 / 40 |
+| samples with exactly the right clone structure | 10 / 40 | 32 / 40 |
 
 The fixes behind these numbers:
 
@@ -55,6 +55,7 @@ The fixes behind these numbers:
 - New `--minimumClone` (default 0.15): clones smaller than this cell fraction are removed from the model. `--minimumPurity` (default 20%) now applies to the main clone only. Both accept a fraction (`0.2`) or a percent (`20`).
 - Clonal-structure defaults were retuned on simulated data: `--clonePenalty` 300 -> 100, `--penaltyHigherCopyOneSegment` 0.01 -> 0.003, `--clonalityForChecking` 0.4 -> 0.3.
 - New `--penaltyUnusualCN` (default 100): a prior against states such as 3/2 or 3/3, which the model used to explain a missing middle clone. On 40 simulated pairs: 32 instead of 31 right clone structures, copy number correct 95.5% -> 96.3%, no such states called any more (14 before).
+- Baseline arms: very aneuploid tumors (many BAF-clean arms) could get a loss as their diploid baseline, because the BAF filter on the baseline arms was dropped whenever 6 or more arms passed it. Fixed; on 40 simulated pairs copy number correct 96.3% -> 97.3% ([doc/benchmark/baseline_arms.md](doc/benchmark/baseline_arms.md)).
 - The misspelled `--pnealtyHigherCopy` and `--pnealtyHigherCopyOneSegment` are now `--penaltyHigherCopy` and `--penaltyHigherCopyOneSegment`. The old names still work.
 - Tumor-only: the expected BAF on male chrX and chrY is right now, so these chromosomes are no longer called as LOH; homozygous deletions in high-purity tumors (>= 0.8) are allowed when the sample has a BAF file.
 - Off-target coverage: tumor-only and tumor-normal runs no longer crash with off-target data, and three off-target filters that used on-target data by mistake are fixed.
