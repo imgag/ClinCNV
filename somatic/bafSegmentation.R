@@ -224,8 +224,10 @@ determineAllowedChroms <- function(healthySample, tumorSample, healthySampleName
     pvalueShift = 0.05
   }
   colVec <- rep("red", length(evaluated))
+  # the next best arms fill up to the 6 best; all arms are used only if fewer than 3 arms qualify
+  # (before, all arms were used whenever 6 or more arms passed, since then no arm lies in between)
   indicesOfAllowedButNotBestChroms = which(evaluated > pvalueShift & evaluated < sort(evaluated)[6])
-  if (length(indicesOfAllowedButNotBestChroms) < 3) {
+  if (length(union(indicesOfAllowedChroms, indicesOfAllowedButNotBestChroms)) < 3) {
     indicesOfAllowedButNotBestChroms = 1:length(evaluated)
   }
   colVec[indicesOfAllowedChroms] = "darkgreen"
