@@ -375,8 +375,13 @@ def plot_igv(sim, bed, genome, r, cov, path):
     het = (nbf > 0.3) & (nbf < 0.7)
     bx = np.array([genome.pos(c, p) for c, p in zip(bc[het], bp[het])])
 
-    fig, axes = plt.subplots(4, 1, figsize=(14, 6.4), sharex=True,
-                             gridspec_kw={"height_ratios": [3, 2, 0.6, 0.6]})
+    # the clonality colour bar gets its own row at the bottom, so all genome panels keep the same x range
+    fig = plt.figure(figsize=(14, 7.0))
+    gs = fig.add_gridspec(5, 1, height_ratios=[3, 2, 0.6, 0.6, 0.25], hspace=0.12,
+                          left=0.07, right=0.98, top=0.93, bottom=0.12)
+    axes = [fig.add_subplot(gs[0])]
+    axes += [fig.add_subplot(gs[i], sharex=axes[0]) for i in range(1, 4)]
+    cax = fig.add_subplot(gs[4])
     ax = axes[0]
     ax.scatter(x[auto], ratio[auto], s=0.4, color="#777", alpha=0.5, rasterized=True)
     for tr in r["truth"]:
@@ -411,7 +416,11 @@ def plot_igv(sim, bed, genome, r, cov, path):
     axes[3].set_xticklabels([l for _, l in genome.ticks], fontsize=7)
     axes[3].set_xlim(0, genome.total)
     sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(0, 1))
-    fig.colorbar(sm, ax=axes[2:], orientation="vertical", fraction=0.02, pad=0.01, label="clonality")
+    for a in axes[:3]:
+        a.tick_params(labelbottom=False)
+    cax.set_position([cax.get_position().x0 + 0.3 * cax.get_position().width, cax.get_position().y0 - 0.03,
+                      0.4 * cax.get_position().width, cax.get_position().height])
+    fig.colorbar(sm, cax=cax, orientation="horizontal", label="clonality (truth and calls)")
     fig.suptitle("%s (%s)  true clones %s  inferred %s  sens %.2f prec %.2f" % (
         r["name"], r["sex"], "/".join("%.2f" % f for f in r["true_f"]),
         "/".join("%.3g" % f for f in r["inferred"]), r["sens"], r["prec"]), fontsize=10)
