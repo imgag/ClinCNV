@@ -84,7 +84,7 @@ With `--WGD`:
 
 Technically, a state a/b at purity p has coverage (2 (1 - p) + p (a + b)) / (2 + 2p) relative to the baseline. For a subclone at cell fraction f in a tumor of purity P this is exact with a model purity f' = f / (1 + P - f) (same coverage and BAF), so the clone search is unchanged and the output converts f' back to f.
 
-On 9 simulated tetraploid tumors without a diploid region (6 tumor-normal, 3 tumor-only), the share of detected CNAs with the right copy number went from 15%, 31% and 13% without the flag to 91%, 77% and 69% with it, and the main purity was within 0.02 of the truth in every tumor-normal case; see [simulation_testing.md](simulation_testing.md#whole-genome-duplication).
+On 9 simulated tetraploid tumors without a diploid region (6 tumor-normal, 3 tumor-only), the share of detected CNAs with the right copy number went from 15%, 31% and 13% without the flag to 91%, 77% and 69% with it, and the main purity was within 0.02 of the truth in every tumor-normal case; see [simulation_testing.md](simulation_testing.md#whole-genome-duplication). Whole-genome views, SNV VAF histograms and ClinCNV's own plots of three of these tumors, with and without `--WGD`: [wgd_example](wgd_example/README.md).
 
 ### Is my tumor genome-doubled? The `##WGD evidence` header line
 
