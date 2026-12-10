@@ -30,7 +30,7 @@ The folder `somatic` will be created and results for each samples pair will be p
 `--lengthS 4`
 
 6. Including B-allele frequencies. Files with BAFs need to be located into same folder `/example/BAFs` (tumor and normal mixed, no need to keep a special directory structure):
-`--bafFolder /example/BAFs`. Due to different issues not all the samples may have BAF file, but you need to be sure that **at least one pair of tumor/normal samples has its BAF track** in the corresponding folder. Make the files of a pair with
+`--bafFolder /example/BAFs`. Due to different issues not all the samples may have BAF file, but you need to be sure that **at least one pair of tumor/normal samples has its BAF track** in the corresponding folder. The easiest way: put the VCF or gVCF of each sample into that folder (`Normal1.vcf.gz`, `Tumor1.g.vcf.gz`, `Tumor1_germline.vcf.gz`, ...) and `ClinCNV` makes the BAF files itself ([naming rule](baf_extraction.md#vcfs-in-the-baf-folder)). Or make the files of a pair yourself with
 `python3 helper_scripts/baf_extractor.py pair --normal-vcf Normal1.vcf.gz --tumor-bam Tumor1.bam --normal-out /example/BAFs/Normal1.tsv --tumor-out /example/BAFs/Tumor1.tsv`
 (the tumor can also come from a VCF, see [baf_extraction.md](baf_extraction.md#tumor-normal)).
 
@@ -128,7 +128,7 @@ Without a matched normal, `ClinCNV` compares each tumor with a background of sam
 
 The background does not have to be normals. A cohort of tumors works as its own background (no normals at all), as long as their CNAs are not recurrent and frequent: if the same region is gained or lost in a large part of the cohort, the background median shifts there and that CNA is missed or called with the wrong copy number. Scattered CNAs, each in a few tumors, are handled by the robust estimators (medians and robust scale estimates per region and per sample). Tumor types with very frequent arm-level events (for example +7/-10 in glioblastoma) are better called against normals, or against a cohort that mixes several tumor types.
 
-Put the tumors and the background samples into the same coverage tables (`--normal`, and `--normalOfftarget` for off-target), and the BAF files of the tumors into `--bafFolder`.
+Put the tumors and the background samples into the same coverage tables (`--normal`, and `--normalOfftarget` for off-target), and the BAF files of the tumors into `--bafFolder`. The quick way is to drop the tumors' VCFs or gVCFs into that folder instead: `ClinCNV` makes the BAF files itself ([naming rule](baf_extraction.md#vcfs-in-the-baf-folder)). BAFs from a common-SNP panel counted in the BAM, as below, are better, because a VCF only has the sites the caller reported.
 
 Without a normal, the BAF of a tumor is measured at a panel of common germline SNPs (population allele frequency >= 0.01). Build the panel once with `helper_scripts/build_snp_panels.sh`, which streams GATK's af-only-gnomad sites VCFs (gnomAD allele frequencies) for hg19 and GRCh38, then make a BAF file for each tumor from its BAM (a tumor VCF works too, but has only the sites the caller reported):
 

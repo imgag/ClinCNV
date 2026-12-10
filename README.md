@@ -88,7 +88,7 @@ Some practical limits:
 
 - Analyse samples sequenced with the same enrichment kit and roughly the same depth together. 1x and 30x genomes, or two different panels, belong in separate runs.
 - Very small panels (tens of genes) do not work. Panels with hundreds of regions work, but GC correction is less accurate for them.
-- For somatic calling, use BAF files whenever you can: they make purity, clonality and LOH calls much more reliable. Make them with [helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py) ([how](doc/baf_extraction.md)).
+- For somatic calling, use BAFs whenever you can: they make purity, clonality and LOH calls much more reliable. You only need to drop the samples' VCF or gVCF files into the `--bafFolder`: ClinCNV makes the BAF files itself ([how](doc/baf_extraction.md#vcfs-in-the-baf-folder)).
 
 ## Installation
 
@@ -132,14 +132,15 @@ Germline:
 Rscript clinCNV.R --normal normal.cov --bed annotated.bed --out outputFolder --folderWithScript $PWD --numberOfThreads 4
 ```
 
-Tumor-normal pairs, with BAF files and off-target coverage. Make the BAF files of each pair first (see [Preparing the input files](#preparing-the-input-files)):
+Tumor-normal pairs, with BAFs and off-target coverage. **The simplest way to get BAFs: copy (or link) the VCF or gVCF files of your samples into one folder and give it as `--bafFolder`.** ClinCNV makes the BAF files from them itself, no extra step needed. Name each file after its sample as in the coverage tables, with any suffix after `.`, `_` or `-`:
 
 ```
-python3 helper_scripts/baf_extractor.py pair --normal-vcf Normal1.vcf.gz --tumor-bam Tumor1.bam \
-    --normal-out /path/to/bafs/Normal1.tsv --tumor-out /path/to/bafs/Tumor1.tsv
+/path/to/bafs/
+    Normal1.vcf.gz                  # or Normal1_germline.vcf.gz, Normal1.g.vcf.gz, Normal1.gvcf, ...
+    Tumor1.vcf.gz                   # the tumor VCF must report the normal's heterozygous sites (gVCF or joint calling)
 ```
 
-then
+(To make the BAF files yourself, for example with tumor counts straight from the BAM, see [Preparing the input files](#preparing-the-input-files).) Then
 
 ```
 Rscript clinCNV.R --normal normal.cov --tumor tumor.cov --pair pairs.txt --bed annotated.bed \
@@ -147,7 +148,7 @@ Rscript clinCNV.R --normal normal.cov --tumor tumor.cov --pair pairs.txt --bed a
   --bafFolder /path/to/bafs --out outputFolder --folderWithScript $PWD
 ```
 
-Tumor-only (put the tumors and the background samples into the same `--normal` table). The background can be 20 or more normals, or just a cohort of tumors (20 or more) as long as their CNAs are not recurrent and frequent at the same positions: the robust estimators inside ClinCNV take care of the rest. The tumor BAF files are measured at a panel of common SNPs; build the panel once (see [Preparing the input files](#preparing-the-input-files)):
+Tumor-only (put the tumors and the background samples into the same `--normal` table). The background can be 20 or more normals, or just a cohort of tumors (20 or more) as long as their CNAs are not recurrent and frequent at the same positions: the robust estimators inside ClinCNV take care of the rest. Here too the tumor VCFs or gVCFs can simply go into the `--bafFolder` (`Tumor1.vcf.gz`, `Tumor1.g.vcf.gz`, ...), and ClinCNV makes the BAF files itself. Better BAFs come from a panel of common SNPs counted in the tumor BAM, because a VCF only has the sites the caller reported; build the panel once (see [Preparing the input files](#preparing-the-input-files)):
 
 ```
 helper_scripts/build_snp_panels.sh panels    # hg19 and GRCh38, AF >= 0.01, ~10 min
@@ -273,7 +274,9 @@ BedCoverage -bam $bam -in $bed -min_mapq 3 -out $sampleName.cov
 samtools bedcov $bed -Q 3 $bam > $sampleName.cov
 ```
 
-**BAF files.** With [helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py), from the VCF of any common caller (it finds the allele counts itself: `AD`, `RO`/`AO`, Strelka2 tier counts, `DP4`, `AF` x `DP`, ...) and optionally the BAM. It writes the BAF files of both samples of a pair and an IGV track for each; see [doc/baf_extraction.md](doc/baf_extraction.md).
+**BAF files.** Easiest: put the VCF or gVCF of every sample into the `--bafFolder`, named `<sample>.vcf.gz` (or `.vcf`, `.gvcf(.gz)`, `.g.vcf(.gz)`, with an optional suffix like `<sample>_germline.vcf.gz`). ClinCNV runs the extractor on them itself and writes `<sample>.tsv` next to them, which later runs read directly. Samples without a VCF or BAF file are called from coverage only. Details: [doc/baf_extraction.md](doc/baf_extraction.md#vcfs-in-the-baf-folder).
+
+To make the BAF files yourself (tumor counts from the BAM, a common-SNP panel for tumor-only, other filters): with [helper_scripts/baf_extractor.py](helper_scripts/baf_extractor.py), from the VCF of any common caller (it finds the allele counts itself: `AD`, `RO`/`AO`, Strelka2 tier counts, `DP4`, `AF` x `DP`, ...) and optionally the BAM. It writes the BAF files of both samples of a pair and an IGV track for each; see [doc/baf_extraction.md](doc/baf_extraction.md).
 
 ```
 # tumor-normal: BAF of both at the normal's heterozygous SNVs
