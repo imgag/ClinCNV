@@ -2,6 +2,8 @@
 
 A tool for large-scale CNV and CNA detection. Please [CITE the preprints](https://github.com/imgag/ClinCNV?tab=readme-ov-file#about-this-software) if you use this tool in your paper, it will help me.
 
+**Updated, faster and better, beta version** is available [here](https://github.com/GermanDemidov/ClinCNV_LLM/tree/master). If you are a new user - use that one!!!
+
 Authors: G. Demidov, S. Ossowski.
 
 **Thanks to the contributors!** 
